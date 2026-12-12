@@ -261,6 +261,7 @@
 
   <!-- Hidden File Input -->
   <input type="file" id="fileUploadInput" multiple class="hidden" accept="*/*">
+  <input type="file" id="folderUploadInput" webkitdirectory directory multiple class="hidden">
 
   <!-- App Shell -->
   <div class="relative z-10 flex h-screen h-[100dvh] w-full overflow-hidden">
@@ -647,6 +648,11 @@
       vaultUnlocked: false,
       vaultPin: '1234',
       telegram: { botToken: '', chatId: '', connected: false },
+      autoDeleteAfterUpload: false,
+      linkedChats: [
+        { id: 'lc_1', title: 'Saved Messages', handle: 'me', type: 'saved', count: 14 },
+        { id: 'lc_2', title: 'Study Resources Channel', handle: '@study_notes_bd', type: 'channel', count: 38 }
+      ],
       autoBackup: {
         camera: true,
         whatsapp: true,
@@ -1882,9 +1888,44 @@
       return `
         <div class="animate-fade">
           ${renderToolbar(t('navCloud'), state.lang === 'bn' ? 'কোনো ১৫ জিবি সীমা নেই — আপনার টেলিগ্রামেই আনলিমিটেড ফাইল' : 'No 15 GB limit — unlimited files synced to your Telegram', true)}
+          <div class="flex flex-wrap items-center gap-2 mb-3">
+            <button id="uploadFolderBtn" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl card-item text-xs font-semibold hover:border-sky-400 transition">
+              <i data-lucide="folder-up" class="w-3.5 h-3.5 text-sky-600"></i>
+              <span>${state.lang === 'bn' ? 'পুরো ফোল্ডার আপলোড' : 'Upload Folder'}</span>
+            </button>
+            <button id="oneTapBackupBtn" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-semibold shadow-sm transition">
+              <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+              <span>${state.lang === 'bn' ? 'এক ক্লিকে ফুল ব্যাকআপ' : 'One-Tap Backup'}</span>
+            </button>
+            <button id="linkChatQuickBtn" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl card-item text-xs font-semibold hover:border-violet-400 transition">
+              <i data-lucide="message-square-plus" class="w-3.5 h-3.5 text-violet-600"></i>
+              <span>${state.lang === 'bn' ? 'চ্যাট/চ্যানেল লিংক' : 'Link Chat'}</span>
+            </button>
+          </div>
           ${quickMobileBar}
           ${renderBreadcrumbs()}
           ${folderSection}
+          ${isRoot && state.linkedChats && state.linkedChats.length ? `
+            <section class="mb-6">
+              <h2 class="text-xs font-bold uppercase tracking-wider text-subtle-theme mb-2.5">${state.lang === 'bn' ? 'লিংকড কনভারসেশন ও চ্যানেল' : 'Linked Chats & Channels'} (${state.linkedChats.length})</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                ${state.linkedChats.map(lc => `
+                  <div class="card-item rounded-2xl p-3 flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl ${lc.type === 'channel' ? 'bg-violet-500/15 text-violet-600' : 'bg-sky-500/15 text-sky-600'} flex items-center justify-center shrink-0">
+                      <i data-lucide="${lc.type === 'channel' ? 'megaphone' : 'bookmark'}" class="w-4 h-4"></i>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="text-xs font-semibold truncate">${escapeHtml(lc.title)}</div>
+                      <div class="text-[11px] text-subtle-theme truncate">${escapeHtml(lc.handle)} · ${lc.count} ${state.lang === 'bn' ? 'ফাইল' : 'files'}</div>
+                    </div>
+                    <button data-remove-linked="${lc.id}" class="p-1.5 rounded-lg text-subtle-theme hover:text-rose-500 hover:bg-rose-500/10" title="Unlink">
+                      <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                `).join('')}
+              </div>
+            </section>
+          ` : ''}
           ${isRoot ? renderToolsGridSection(true) : ''}
           ${filesSection}
         </div>
@@ -2121,8 +2162,8 @@
                 <div class="font-bold text-sm">${state.lang === 'bn' ? 'লোকাল ক্যাশ ক্লিন' : 'Local Space Optimizer'}</div>
                 <div class="text-xs text-subtle-theme mt-0.5">${state.lang === 'bn' ? 'ব্যাকআপ করা ছবির লোকাল কপি রিলিজ করুন' : 'Verify cloud sync status for all files'}</div>
               </div>
-              <button id="cleanerVerifyBtn" class="px-3.5 py-2 rounded-xl bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/25 text-xs font-semibold shrink-0 transition">
-                ${state.lang === 'bn' ? 'ভেরিফাই করুন' : 'Verify Sync'}
+              <button id="clearCacheBtn" class="px-3.5 py-2 rounded-xl bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/25 text-xs font-semibold shrink-0 transition">
+                ${state.lang === 'bn' ? 'ক্যাশ ক্লিয়ার' : 'Clear Cache'}
               </button>
             </div>
           </div>
@@ -2272,6 +2313,13 @@
                   <input type="checkbox" data-autobackup="${item.key}" ${state.autoBackup[item.key] ? 'checked' : ''} class="w-4 h-4 accent-sky-600 rounded">
                 </label>
               `).join('')}
+              <label class="flex items-center justify-between pt-3 mt-2 border-t border-theme cursor-pointer">
+                <div>
+                  <div class="text-sm font-semibold text-emerald-600">${state.lang === 'bn' ? 'আপলোডের পর অটো-ডিলিট (স্টোরেজ খালি করুন)' : 'Auto-delete after upload (Free up space)'}</div>
+                  <div class="text-[11px] text-subtle-theme">${state.lang === 'bn' ? 'ভেরিফায়েড আপলোডের পর লোকাল কপি রিলিজ করবে' : 'Release local preview copy after verified cloud upload'}</div>
+                </div>
+                <input type="checkbox" id="autoDeleteToggle" ${state.autoDeleteAfterUpload ? 'checked' : ''} class="w-4 h-4 accent-emerald-600 rounded shrink-0 ml-2">
+              </label>
             </div>
           </div>
 
@@ -2283,7 +2331,7 @@
             </h3>
             <ul class="text-xs text-muted-theme space-y-1.5 list-disc list-inside leading-relaxed">
               <li>${state.lang === 'bn' ? 'Telegram-এ Two-Step Verification চালু রাখুন এবং লগইন কোড কাউকে দেবেন না।' : 'Turn on Two-Step Verification in Telegram and never share login codes.'}</li>
-              <li>${state.lang === 'bn' ? 'Telegram ডিফল্টভাবে ৬ মাস নিষ্ক্রিয় অ্যাকাউন্ট ডিলিট করে—প্রতি ৩ মাসে অন্তত একটি মেসেজ পাঠান।' : 'Telegram auto-deletes inactive accounts after 6 months—stay active every 3 months.'}</li>
+              <li>${state.lang === 'bn' ? 'জরুরি সেটিং: Telegram → Settings → Privacy & Security → “If away for” অপশনটি ৬ মাস থেকে বাড়িয়ে ২৪ মাস (24 months) করে দিন।' : 'Important: Go to Telegram → Settings → Privacy & Security → “If away for” and change it from 6 months to 24 months.'}</li>
               <li>${state.lang === 'bn' ? 'একটি ফাইলের সীমা ২ জিবি (Premium-এ ৪ জিবি); বড় ফাইল স্বয়ংক্রিয়ভাবে ভাগ (split) হয়।' : 'Max single Telegram file is 2 GB (4 GB Premium); larger files auto-split.'}</li>
               <li>${state.lang === 'bn' ? 'সাধারণ ফোল্ডার Telegram ক্লাউড এনক্রিপশন ব্যবহার করে; Private Vault যোগ করে AES-256 E2E এনক্রিপশন।' : 'Normal folders use Telegram cloud encryption; Private Vault adds AES-256 E2E encryption.'}</li>
             </ul>
@@ -2434,6 +2482,69 @@
 
     function closeModal() {
       document.getElementById('modalBackdrop').classList.add('hidden');
+    }
+
+    async function handleFolderUpload(fileList) {
+      if (!fileList || !fileList.length) return;
+      const firstRoot = (fileList[0].webkitRelativePath || '').split('/')[0] || ('Folder_' + Date.now());
+      let rootFolder = state.folders.find(f => f.name === firstRoot && f.parentId === state.currentFolderId);
+      if (!rootFolder) {
+        rootFolder = {
+          id: 'f_' + Date.now() + '_dir',
+          name: firstRoot,
+          parentId: state.currentFolderId,
+          color: 'emerald',
+          kind: 'tg_group',
+          tgLabel: 'Private Group',
+          createdAt: new Date().toISOString(),
+          starred: false
+        };
+        state.folders.unshift(rootFolder);
+      }
+      const prevFolder = state.currentFolderId;
+      state.currentFolderId = rootFolder.id;
+      await handleFileUpload(fileList);
+      state.currentFolderId = prevFolder;
+      render();
+      showToast(state.lang === 'bn' ? `"${firstRoot}" ফোল্ডারসহ ${fileList.length}টি ফাইল আপলোড হয়েছে!` : `Uploaded folder "${firstRoot}" (${fileList.length} files)!`, 'success');
+    }
+
+    function openLinkChatModal() {
+      openModal(state.lang === 'bn' ? 'পুরনো চ্যাট বা চ্যানেল লিংক করুন' : 'Link Existing Chat / Channel', `
+        <div class="space-y-3">
+          <div>
+            <label class="block text-xs font-semibold mb-1">${state.lang === 'bn' ? 'চ্যাট বা চ্যানেলের নাম' : 'Chat / Channel Name'}</label>
+            <input id="lcTitleInput" type="text" placeholder="${state.lang === 'bn' ? 'যেমন: My Movies Channel' : 'e.g. My Movies Channel'}" class="input-field w-full px-3 py-2 rounded-xl text-sm">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">${state.lang === 'bn' ? 'ইউজারনেম বা Chat ID' : 'Username or Chat ID'}</label>
+            <input id="lcHandleInput" type="text" placeholder="@mychannel বা -100123456" class="input-field w-full px-3 py-2 rounded-xl text-sm">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">${state.lang === 'bn' ? 'ধরন' : 'Type'}</label>
+            <select id="lcTypeSelect" class="input-field w-full px-3 py-2 rounded-xl text-xs font-medium">
+              <option value="channel">Telegram Channel</option>
+              <option value="group">Telegram Group / Chat</option>
+              <option value="saved">Saved Messages</option>
+            </select>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button id="lcCancelBtn" class="px-4 py-2 rounded-xl card-item text-xs font-semibold">${state.lang === 'bn' ? 'বাতিল' : 'Cancel'}</button>
+            <button id="lcSaveBtn" class="px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-semibold">${state.lang === 'bn' ? 'লিংক করুন' : 'Link Now'}</button>
+          </div>
+        </div>
+      `);
+      document.getElementById('lcCancelBtn').onclick = closeModal;
+      document.getElementById('lcSaveBtn').onclick = () => {
+        const title = document.getElementById('lcTitleInput').value.trim();
+        const handle = document.getElementById('lcHandleInput').value.trim() || '@linked';
+        const type = document.getElementById('lcTypeSelect').value;
+        if (!title) return showToast(state.lang === 'bn' ? 'নাম লিখুন' : 'Please enter a name', 'error');
+        if (!Array.isArray(state.linkedChats)) state.linkedChats = [];
+        state.linkedChats.unshift({ id: 'lc_' + Date.now(), title, handle, type, count: 0 });
+        saveState(); closeModal(); render();
+        showToast(state.lang === 'bn' ? `"${title}" লিংক করা হয়েছে!` : `Linked "${title}"!`, 'success');
+      };
     }
 
     function openNewFolderModal() {
@@ -2879,8 +2990,48 @@
         saveState(); render();
         showToast(count ? (state.lang === 'bn' ? `${count}টি ফাইল স্থায়ীভাবে মুছে ফেলা হয়েছে` : `Cleared ${count} item(s)`) : (state.lang === 'bn' ? 'ট্র্যাশ আগে থেকেই খালি' : 'Trash is already empty'));
       };
-      const verifyBtn = document.getElementById('cleanerVerifyBtn');
-      if (verifyBtn) verifyBtn.onclick = () => showToast(state.lang === 'bn' ? 'সব ক্লাউড ফাইল ভেরিফায়েড ✓' : 'All cloud files verified ✓', 'success');
+      const upFolderBtn = document.getElementById('uploadFolderBtn');
+      if (upFolderBtn) upFolderBtn.onclick = () => document.getElementById('folderUploadInput').click();
+
+      const oneTapBtn = document.getElementById('oneTapBackupBtn');
+      if (oneTapBtn) oneTapBtn.onclick = () => {
+        showToast(state.lang === 'bn' ? 'ব্যাকআপের জন্য ফোনের/কম্পিউটারের যেকোনো ফোল্ডার সিলেক্ট করুন...' : 'Select a device folder to back up...', 'info');
+        document.getElementById('folderUploadInput').click();
+      };
+
+      const lcQuickBtn = document.getElementById('linkChatQuickBtn');
+      if (lcQuickBtn) lcQuickBtn.onclick = openLinkChatModal;
+
+      document.querySelectorAll('[data-remove-linked]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.linkedChats = (state.linkedChats || []).filter(x => x.id !== btn.dataset.removeLinked);
+          saveState(); render();
+          showToast(state.lang === 'bn' ? 'লিংক সরানো হয়েছে' : 'Chat unlinked');
+        });
+      });
+
+      const autoDelChk = document.getElementById('autoDeleteToggle');
+      if (autoDelChk) autoDelChk.onchange = () => {
+        state.autoDeleteAfterUpload = autoDelChk.checked;
+        saveState();
+        showToast(autoDelChk.checked ? (state.lang === 'bn' ? 'আপলোডের পর অটো-ডিলিট চালু হয়েছে' : 'Auto-delete enabled') : (state.lang === 'bn' ? 'অটো-ডিলিট বন্ধ করা হয়েছে' : 'Auto-delete disabled'));
+      };
+
+      const clearCacheBtn = document.getElementById('clearCacheBtn');
+      if (clearCacheBtn) clearCacheBtn.onclick = () => {
+        let cleared = 0;
+        for (const [k, u] of sessionObjectUrls.entries()) {
+          if (!state.files.some(f => f.id === k && !f.trashed)) {
+            try { URL.revokeObjectURL(u); } catch (e) {}
+            sessionObjectUrls.delete(k);
+            cleared++;
+          }
+        }
+        saveState();
+        showToast(state.lang === 'bn' ? `প্রিভিউ ক্যাশ ক্লিয়ার সম্পন্ন হয়েছে (${cleared} টি অপ্রয়োজনীয় অবজেক্ট মুক্ত)` : `Cache cleared (${cleared} unused previews released)`, 'success');
+      };
+
+
 
       // Settings controls
       document.querySelectorAll('[data-set-theme]').forEach(btn => {
@@ -2969,6 +3120,10 @@
       document.getElementById('mobileUploadBtn').onclick = () => document.getElementById('fileUploadInput').click();
       document.getElementById('fileUploadInput').addEventListener('change', (e) => {
         handleFileUpload(e.target.files);
+        e.target.value = '';
+      });
+      document.getElementById('folderUploadInput').addEventListener('change', (e) => {
+        handleFolderUpload(e.target.files);
         e.target.value = '';
       });
 
