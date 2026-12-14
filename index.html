@@ -260,7 +260,7 @@
     .overlay-screen {
       position: fixed;
       inset: 0;
-      z-index: 90;
+      z-index: 95;
       display: none;
       align-items: center;
       justify-content: center;
@@ -1103,10 +1103,18 @@
     let activeVaultPass = '';
 
     async function sha256Hex(str) {
-      if (!window.crypto?.subtle) return 'fallback_' + btoa(unescape(encodeURIComponent(str))).slice(0, 24);
-      const buf = new TextEncoder().encode(str);
-      const digest = await crypto.subtle.digest('SHA-256', buf);
-      return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+      try {
+        if (window.crypto?.subtle) {
+          const buf = new TextEncoder().encode(str);
+          const digest = await crypto.subtle.digest('SHA-256', buf);
+          return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+      } catch (e) {}
+      try {
+        return 'fallback_' + btoa(unescape(encodeURIComponent(str))).slice(0, 24);
+      } catch (e) {
+        return 'fallback_' + String(str.length) + '_' + Array.from(str).reduce((a, c) => ((a << 5) - a + c.charCodeAt(0)) | 0, 0).toString(16);
+      }
     }
 
     function saveState() {
@@ -3358,6 +3366,7 @@
     let demoOtpCode = '';
 
     function openSignInModal(activeTab = 'phone') {
+      if (activeTab !== 'phone' && activeTab !== 'bot') activeTab = 'phone';
       const bn = state.lang === 'bn';
       const isSignedIn = state.telegram.signedInViaPhone && state.telegram.phone;
 
@@ -3904,7 +3913,7 @@
         e.target.value = '';
       });
 
-      document.getElementById('headerSignInBtn').onclick = openSignInModal;
+      document.getElementById('headerSignInBtn').onclick = () => openSignInModal('phone');
       document.getElementById('headerNewFolderBtn').onclick = openNewFolderModal;
       document.getElementById('openInstallModalBtn').onclick = openInstallGuideModal;
       document.getElementById('closeUploadDrawer').onclick = () => document.getElementById('uploadDrawer').classList.add('hidden');
@@ -4061,7 +4070,7 @@
       if (clearSessionToken) {
         state.telegram.botToken = '';
         state.telegram.connected = false;
-        try { sessionStorage.removeItem('telefy_tg_tok'); } catch (e) {}
+        try { sessionStorage.removeItem('pipbox_tg_tok'); } catch (e) {}
       }
       if (state.security.appLockEnabled && state.security.appLockPinHash) {
         appLockBuffer = '';
@@ -4349,43 +4358,58 @@
       setTimeout(() => (emailIn?.value ? pinIn : emailIn)?.focus(), 80);
     }
 
+    function normalizeDigits(s) {
+      return String(s || '').replace(/[০-৯]/g, d => '0123456789'['০১২৩৪৫৬৭৮৯'.indexOf(d)]);
+    }
+
     async function handleAuthSubmit() {
       const email = (document.getElementById('authEmailInput')?.value || '').trim().toLowerCase();
-      const pin = (document.getElementById('authPinInput')?.value || '').trim();
+      const pin = normalizeDigits((document.getElementById('authPinInput')?.value || '').trim());
       const stay = !!document.getElementById('authStaySignedIn')?.checked;
       const errBox = document.getElementById('authErrorMsg');
+      const submitBtn = document.getElementById('authSubmitBtn');
       const showErr = (m) => { if (errBox) { errBox.textContent = m; errBox.classList.remove('hidden'); } };
 
+      if (errBox) errBox.classList.add('hidden');
       if (!email || !email.includes('@')) return showErr(state.lang === 'bn' ? 'সঠিক ইমেইল বা Gmail আইডি দিন' : 'Please enter a valid email address');
       if (!/^\d{4}$/.test(pin)) return showErr(state.lang === 'bn' ? 'ঠিক ৪ সংখ্যার পিন দিন (যেমন: 1234)' : 'Enter exactly a 4-digit PIN');
 
-      const hash = await sha256Hex('pipbox_auth_' + email + '_' + pin);
-      const hasExisting = !!(state.account && state.account.pinHash);
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const hash = await sha256Hex('pipbox_auth_' + email + '_' + pin);
+        const hasExisting = !!(state.account && state.account.pinHash);
+        if (!state.telegram) state.telegram = {};
 
-      if (!hasExisting) {
-        // First-time account setup
-        state.account = { email, pinHash: hash, staySignedIn: stay, isLoggedIn: true };
-        state.telegram.staySignedIn = stay;
-        state.onboardingDone = true;
-        saveState();
-        showOverlay('authOverlay', false);
-        showToast(state.lang === 'bn' ? 'অ্যাকাউন্ট সেটআপ সম্পন্ন! স্বাগতম।' : 'Account ready! Welcome.', 'success');
-        render();
-      } else {
-        if (email !== (state.account.email || '').toLowerCase()) {
-          return showErr(state.lang === 'bn' ? 'এই ইমেইলটি রেজিস্টার্ড ইমেইলের সাথে মিলছে না' : 'Email does not match the saved account');
+        if (!hasExisting) {
+          // First-time account setup
+          state.account = { email, pinHash: hash, staySignedIn: stay, isLoggedIn: true };
+          state.telegram.staySignedIn = stay;
+          state.onboardingDone = true;
+          saveState();
+          showOverlay('authOverlay', false);
+          showToast(state.lang === 'bn' ? 'অ্যাকাউন্ট সেটআপ সম্পন্ন! স্বাগতম।' : 'Account ready! Welcome.', 'success');
+          render();
+        } else {
+          if (email !== (state.account.email || '').toLowerCase()) {
+            return showErr(state.lang === 'bn' ? 'এই ইমেইলটি রেজিস্টার্ড ইমেইলের সাথে মিলছে না' : 'Email does not match the saved account');
+          }
+          if (hash !== state.account.pinHash) {
+            return showErr(state.lang === 'bn' ? 'ভুল পিন! ভুলে গেলে "পিন ভুলে গেছেন?" চাপুন' : 'Wrong PIN! Tap "Forgot PIN?" to reset');
+          }
+          state.account.staySignedIn = stay;
+          state.account.isLoggedIn = true;
+          state.telegram.staySignedIn = stay;
+          state.onboardingDone = true;
+          saveState();
+          showOverlay('authOverlay', false);
+          showToast(state.lang === 'bn' ? 'সফলভাবে লগইন হয়েছে!' : 'Signed in!', 'success');
+          render();
         }
-        if (hash !== state.account.pinHash) {
-          return showErr(state.lang === 'bn' ? 'ভুল পিন! ভুলে গেলে "পিন ভুলে গেছেন?" চাপুন' : 'Wrong PIN! Tap "Forgot PIN?" to reset');
-        }
-        state.account.staySignedIn = stay;
-        state.account.isLoggedIn = true;
-        state.telegram.staySignedIn = stay;
-        state.onboardingDone = true;
-        saveState();
-        showOverlay('authOverlay', false);
-        showToast(state.lang === 'bn' ? 'সফলভাবে লগইন হয়েছে!' : 'Signed in!', 'success');
-        render();
+      } catch (err) {
+        console.error('Auth submit error:', err);
+        showErr(state.lang === 'bn' ? 'লগইন করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।' : 'Login failed. Please try again.');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
       }
     }
 
@@ -4405,7 +4429,7 @@
       `);
       document.getElementById('confirmResetPinBtn').onclick = async () => {
         const em = (document.getElementById('resetEmailInput')?.value || '').trim().toLowerCase();
-        const np = (document.getElementById('resetNewPinInput')?.value || '').trim();
+        const np = normalizeDigits((document.getElementById('resetNewPinInput')?.value || '').trim());
         if (!em || (state.account?.email && em !== state.account.email.toLowerCase())) {
           return showToast(state.lang === 'bn' ? 'রেজিস্টার্ড ইমেইলটি সঠিকভাবে লিখুন' : 'Email does not match', 'error');
         }
@@ -4458,7 +4482,14 @@
       // Auth overlay buttons
       const subBtn = document.getElementById('authSubmitBtn');
       if (subBtn) subBtn.onclick = handleAuthSubmit;
+      const emailKeyIn = document.getElementById('authEmailInput');
       const pinKeyIn = document.getElementById('authPinInput');
+      if (emailKeyIn) emailKeyIn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          if (pinKeyIn && !pinKeyIn.value.trim()) pinKeyIn.focus();
+          else handleAuthSubmit();
+        }
+      });
       if (pinKeyIn) pinKeyIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') handleAuthSubmit(); });
       const fgBtn = document.getElementById('authForgotBtn');
       if (fgBtn) fgBtn.onclick = openForgotPinModal;
