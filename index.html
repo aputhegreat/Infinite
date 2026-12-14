@@ -536,7 +536,7 @@
   </div>
 
   <!-- Email + PIN Login / Lock Screen Overlay -->
-  <div id="authOverlay" class="overlay-screen">
+  <div id="authOverlay" class="overlay-screen hidden">
     <div class="w-full max-w-sm mx-auto p-6 sm:p-7 rounded-3xl bg-white/8 border border-white/15 backdrop-blur-xl shadow-2xl">
       <div class="text-center mb-5">
         <div class="w-14 h-14 mx-auto mb-3 rounded-2xl overflow-hidden shadow-lg border border-white/15">
@@ -1360,6 +1360,8 @@
             telegramBotsByEmail: (parsed.telegramBotsByEmail && typeof parsed.telegramBotsByEmail === 'object') ? parsed.telegramBotsByEmail : {},
             autoBackup: { ...DEFAULT_STATE.autoBackup, ...(parsed.autoBackup || {}) },
             security: { ...DEFAULT_STATE.security, ...(parsed.security || {}) },
+            view: 'cloud',
+            currentFolderId: null,
             showFilesOnHome: !!parsed.showFilesOnHome,
             searchFilter: 'all',
             searchQuery: '',
@@ -3120,6 +3122,18 @@
                 ${state.account?.isLoggedIn ? (state.lang === 'bn' ? 'সাইন ইন করা আছে' : 'Signed in') : (state.lang === 'bn' ? 'গেস্ট মোড' : 'Guest')}
               </span>
             </div>
+            ${!state.account?.isLoggedIn ? `
+              <div class="p-3 rounded-xl bg-slate-400/8 border border-theme space-y-2.5 mb-3">
+                <div class="text-xs font-semibold">${state.lang === 'bn' ? 'ইমেইল ও ৪ সংখ্যার পিন দিয়ে সাইন ইন করুন' : 'Sign in with Email & 4-digit PIN'}</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input id="inlineAcctEmail" type="email" value="${escapeHtml(state.account?.email || '')}" placeholder="name@gmail.com" class="input-field w-full px-3 py-2 rounded-xl text-sm">
+                  <input id="inlineAcctPin" type="password" inputmode="numeric" maxlength="4" placeholder="${state.lang === 'bn' ? '৪ সংখ্যার পিন (যেমন: 1234)' : '4-digit PIN'}" class="input-field w-full px-3 py-2 rounded-xl text-sm tracking-widest text-center font-bold">
+                </div>
+                <button id="inlineAcctSubmitBtn" type="button" class="w-full py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition">
+                  ${state.lang === 'bn' ? 'সাইন ইন / সেভ করুন' : 'Sign In / Save'}
+                </button>
+              </div>
+            ` : ''}
             <label class="flex items-center justify-between py-2 border-y border-theme mb-3 cursor-pointer">
               <span class="text-xs font-medium">${state.lang === 'bn' ? 'পেজ রিফ্রেশেও লগইন ও কানেক্টেড থাকুন' : 'Stay signed in & connected across refreshes'}</span>
               <input id="settingsStaySignedInChk" type="checkbox" ${state.account?.staySignedIn !== false ? 'checked' : ''} class="w-4 h-4 accent-sky-600 rounded">
@@ -3132,12 +3146,11 @@
               <button id="settingsCheckUpdateBtn" type="button" class="px-3.5 py-2 rounded-xl card-item text-xs font-semibold flex items-center gap-1.5">
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-emerald-500"></i><span>${state.lang === 'bn' ? 'আপডেট রিফ্রেশ' : 'Refresh Update'}</span>
               </button>
-              <button id="settingsOpenLoginBtn" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition">
-                ${state.account?.email ? (state.lang === 'bn' ? 'লক / সাইন আউট করুন' : 'Lock / Sign Out') : (state.lang === 'bn' ? 'ইমেইল ও পিন সেট করুন' : 'Set Email & PIN')}
-              </button>
-              <button id="settingsReplayIntroBtn" class="px-3.5 py-2 rounded-xl card-item text-xs font-semibold">
-                ${state.lang === 'bn' ? 'স্টার্টার পেজ দেখুন' : 'Replay Welcome Intro'}
-              </button>
+              ${state.account?.isLoggedIn ? `
+                <button id="settingsOpenLoginBtn" type="button" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition">
+                  ${state.lang === 'bn' ? 'সাইন আউট / লক' : 'Sign Out / Lock'}
+                </button>
+              ` : ''}
             </div>
           </div>
 
@@ -5441,11 +5454,7 @@
       }
       // Always open straight to Home without hanging on any front-page overlay
       showOverlay('starterOverlay', false);
-      if (state.account?.email && state.account?.pinHash && !state.account?.isLoggedIn && state.account?.staySignedIn === false) {
-        openAuthScreen('login');
-      } else {
-        showOverlay('authOverlay', false);
-      }
+      showOverlay('authOverlay', false);
 
       // Daily Auto-Backup Timer (checks every 30s)
       setInterval(() => {
@@ -5478,14 +5487,47 @@
         showToast(stayChk.checked ? (state.lang === 'bn' ? 'রিফ্রেশেও লগইন থাকবে ✓' : 'Will stay signed in across refreshes') : (state.lang === 'bn' ? 'সেশন মোড চালু হয়েছে' : 'Session-only mode enabled'));
       };
 
+
+      const inAcctBtn = document.getElementById('inlineAcctSubmitBtn');
+      if (inAcctBtn) inAcctBtn.onclick = async () => {
+        const email = (document.getElementById('inlineAcctEmail')?.value || '').trim().toLowerCase();
+        const pinRaw = (document.getElementById('inlineAcctPin')?.value || '').trim();
+        const pin = typeof normalizeDigits === 'function' ? normalizeDigits(pinRaw) : pinRaw;
+        if (!email || !email.includes('@')) return showToast(state.lang === 'bn' ? 'সঠিক ইমেইল দিন' : 'Enter a valid email', 'error');
+        if (!/^\d{4}$/.test(pin)) return showToast(state.lang === 'bn' ? 'ঠিক ৪ সংখ্যার পিন দিন' : 'Enter a 4-digit PIN', 'error');
+        try {
+          const hash = await sha256Hex('pipbox_auth_' + email + '_' + pin);
+          const sameEmail = !state.account?.email || state.account.email.toLowerCase() === email;
+          if (sameEmail && state.account?.pinHash && state.account.pinHash !== hash) {
+            return showToast(state.lang === 'bn' ? 'ভুল পিন! সঠিক ৪ সংখ্যার পিন দিন।' : 'Wrong PIN!', 'error');
+          }
+          state.account = { email, pinHash: hash, staySignedIn: true, isLoggedIn: true };
+          if (!state.telegram) state.telegram = {};
+          state.telegram.staySignedIn = true;
+          if (state.telegramByEmail?.[email]) {
+            state.telegram.botToken = state.telegramByEmail[email].botToken || state.telegram.botToken || '';
+            state.telegram.chatId = state.telegramByEmail[email].chatId || state.telegram.chatId || '';
+            state.telegram.connected = !!state.telegramByEmail[email].connected;
+          }
+          if (Array.isArray(state.telegramBotsByEmail?.[email])) {
+            state.telegramBots = [...state.telegramBotsByEmail[email]];
+          }
+          state.onboardingDone = true;
+          saveState();
+          render();
+          showToast(state.lang === 'bn' ? 'সফলভাবে সাইন ইন হয়েছে ✓' : 'Signed in successfully!', 'success');
+        } catch (err) {
+          showToast(state.lang === 'bn' ? 'সাইন ইন করা যায়নি, আবার চেষ্টা করুন' : 'Sign in failed', 'error');
+        }
+      };
+
       const openLoginBtn = document.getElementById('settingsOpenLoginBtn');
       if (openLoginBtn) openLoginBtn.onclick = () => {
-        if (state.account?.email && state.account?.isLoggedIn) {
+        if (state.account?.isLoggedIn) {
           state.account.isLoggedIn = false;
           saveState();
-          openAuthScreen('login');
-        } else {
-          openAuthScreen('setup');
+          render();
+          showToast(state.lang === 'bn' ? 'সাইন আউট করা হয়েছে' : 'Signed out', 'info');
         }
       };
 
