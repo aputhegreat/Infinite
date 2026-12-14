@@ -271,7 +271,7 @@
     }
     .overlay-screen.visible { display: flex; }
   
-    /* === iPhone & Mobile-First Polish (v3.1) === */
+    /* === iPhone & Mobile-First Polish (v3.2) === */
     html, body {
       width: 100%;
       max-width: 100vw;
@@ -1504,6 +1504,32 @@
       ta.remove();
     }
 
+    function getFolderPathString(folderId) {
+      if (!folderId) return state.lang === 'bn' ? 'মাই ক্লাউড (রুট)' : 'My Cloud (Root)';
+      const parts = [];
+      let curr = folderId;
+      let guard = 0;
+      while (curr && guard < 12) {
+        const fd = state.folders.find(x => x.id === curr);
+        if (!fd) break;
+        parts.unshift(fd.name);
+        curr = fd.parentId;
+        guard++;
+      }
+      return (state.lang === 'bn' ? 'মাই ক্লাউড' : 'My Cloud') + (parts.length ? ' › ' + parts.join(' › ') : '');
+    }
+
+    function getFileLocationInfo(file) {
+      const folderPath = file.inVault
+        ? (state.lang === 'bn' ? 'প্রাইভেট ভল্ট (এনক্রিপ্টেড)' : 'Private Vault (Encrypted)')
+        : getFolderPathString(file.folderId);
+      const isTg = !!(file.syncedLiveToTelegram || (file.note && file.note.includes('Telegram Bot API')));
+      const backend = isTg
+        ? (state.lang === 'bn' ? `Telegram (${state.telegram.chatId || 'Connected'})` : `Telegram (${state.telegram.chatId || 'Connected'})`)
+        : (state.lang === 'bn' ? 'শুধু ব্রাউজার (Local IndexedDB)' : 'Browser Only (Local IndexedDB)');
+      return { folderPath, backend, isTg };
+    }
+
     function getFilePreviewSrc(file) {
       return sessionObjectUrls.get(file.id) || file.dataUrl || '';
     }
@@ -2440,6 +2466,22 @@
         <div class="animate-fade max-w-6xl mx-auto">
           ${renderToolbar(currentFolderObj ? escapeHtml(currentFolderObj.name) : t('navCloud'), currentFolderObj?.tgLabel || '', true)}
           ${renderBreadcrumbs()}
+          ${(() => {
+            if (isRoot) return '';
+            const curF = state.folders.find(x => x.id === state.currentFolderId);
+            if (!curF) return '';
+            return `<div class="flex flex-wrap items-center gap-2 mb-4 p-2.5 rounded-2xl card-item">
+              <button id="inFolderUploadBtn" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1.5 transition">
+                <i data-lucide="upload-cloud" class="w-3.5 h-3.5"></i><span>${state.lang === 'bn' ? 'ফাইল আপলোড' : 'Upload File'}</span>
+              </button>
+              <button id="inFolderBackupBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${curF.autoBackup ? 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/30' : 'bg-slate-400/12 text-muted-theme'}">
+                <i data-lucide="clock" class="w-3.5 h-3.5"></i><span>${curF.autoBackup ? (state.lang === 'bn' ? 'অটো-ব্যাকআপ: চালু' : 'Backup: ON') : (state.lang === 'bn' ? 'অটো-ব্যাকআপ' : 'Backup: OFF')}</span>
+              </button>
+              <button id="inFolderLockBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${curF.autoLock ? 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30' : 'bg-slate-400/12 text-muted-theme'}">
+                <i data-lucide="${curF.autoLock ? 'lock' : 'unlock'}" class="w-3.5 h-3.5"></i><span>${curF.autoLock ? (state.lang === 'bn' ? 'অটো-লক: চালু' : 'Auto-lock: ON') : (state.lang === 'bn' ? 'অটো-লক' : 'Auto-lock: OFF')}</span>
+              </button>
+            </div>`;
+          })()}
           ${folderSection}
           ${filesSection}
         </div>
@@ -2760,7 +2802,7 @@
     function renderSettingsView() {
       return `
         <div class="animate-fade max-w-2xl space-y-5">
-          ${renderToolbar(t('navSettings') + ' · v3.1', state.lang === 'bn' ? 'টেলিগ্রাম সিঙ্ক, থিম, অটো-ব্যাকআপ ও মোবাইল আপডেট (v3.1)' : 'Telegram sync, themes, auto-backup & mobile edition (v3.1)', false)}
+          ${renderToolbar(t('navSettings') + ' · v3.2', state.lang === 'bn' ? 'টেলিগ্রাম সিঙ্ক, থিম, অটো-ব্যাকআপ ও মোবাইল আপডেট (v3.2)' : 'Telegram sync, themes, auto-backup & mobile edition (v3.2)', false)}
 
           <!-- Email + PIN Account & Persistent Session Card -->
           <div class="card-item rounded-2xl p-5">
@@ -2882,7 +2924,11 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div>
                 <label class="block text-[11px] font-semibold mb-1">${state.lang === 'bn' ? 'প্রতিদিনের ব্যাকআপ সময়' : 'Daily Backup Time'}</label>
-                <input id="dailyBackupTimeInput" type="time" value="${escapeHtml(state.autoBackup?.dailyTime || '02:00')}" class="input-field w-full px-3 py-2 rounded-xl text-sm font-semibold">
+                <div class="flex items-center gap-2">
+                  <input id="dailyBackupTimeInput" type="text" inputmode="numeric" maxlength="5" placeholder="HH:MM (যেমন 21:30)" value="${escapeHtml(state.autoBackup?.dailyTime || '02:00')}" class="input-field w-full px-3 py-2 rounded-xl text-sm font-semibold tracking-wide">
+                  <button id="saveDailyTimeBtn" type="button" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shrink-0 transition">${state.lang === 'bn' ? 'সেভ' : 'Save'}</button>
+                </div>
+                <p class="text-[10px] text-subtle-theme mt-1">${state.lang === 'bn' ? '২৪-ঘণ্টা ফরম্যাটে হাতে লিখে সেভ করুন (যেমন: 09:30 বা 22:15)' : 'Type in 24-hour format and tap Save (e.g. 09:30 or 22:15)'}</p>
               </div>
               <div>
                 <label class="block text-[11px] font-semibold mb-1">${state.lang === 'bn' ? 'একই নামের ফাইল থাকলে কী হবে?' : 'Duplicate File Policy'}</label>
@@ -3121,6 +3167,7 @@
           encryptedAES256: isEncrypted,
           trashed: false,
           uploadedToTg: true,
+          syncedLiveToTelegram: tgOk,
           chunks,
           dataUrl,
           note: isEncrypted ? 'AES-256-GCM encrypted before upload' : (tgOk ? 'Synced directly to Telegram Bot API' : (chunks > 1 ? `Auto-split into ${chunks} parts (2 GB max each)` : 'Saved in IndexedDB + Cloud ready'))
@@ -3283,6 +3330,21 @@
               <option value="saved_messages">${state.lang === 'bn' ? 'Saved Messages' : 'Saved Messages'}</option>
             </select>
           </div>
+          <div class="p-3 rounded-xl bg-slate-400/8 border border-theme space-y-2.5 text-xs">
+            <div class="font-bold text-subtle-theme">${state.lang === 'bn' ? 'ফোল্ডার অ্যাকশন ও সিকিউরিটি অপশন' : 'Folder Options'}</div>
+            <label class="flex items-center justify-between gap-2 cursor-pointer">
+              <span class="font-medium">${state.lang === 'bn' ? 'অটো-লক / ভল্ট প্রোটেকশন' : 'Auto-lock / Vault Protect'}</span>
+              <input id="nfAutoLockChk" type="checkbox" class="w-4 h-4 accent-sky-600 rounded">
+            </label>
+            <label class="flex items-center justify-between gap-2 cursor-pointer">
+              <span class="font-medium">${state.lang === 'bn' ? 'ডেইলি অটো-ব্যাকআপে যুক্ত করুন' : 'Enable Daily Auto-Backup'}</span>
+              <input id="nfAutoBackupChk" type="checkbox" class="w-4 h-4 accent-emerald-600 rounded">
+            </label>
+            <label class="flex items-center justify-between gap-2 cursor-pointer">
+              <span class="font-medium">${state.lang === 'bn' ? 'তৈরির সাথে সাথে ফাইল আপলোড করুন' : 'Upload files immediately'}</span>
+              <input id="nfUploadNowChk" type="checkbox" class="w-4 h-4 accent-violet-600 rounded">
+            </label>
+          </div>
           <div>
             <label class="block text-xs font-semibold mb-2">${state.lang === 'bn' ? 'কালার লেবেল' : 'Color Label'}</label>
             <div class="flex items-center gap-2.5">
@@ -3311,21 +3373,32 @@
         const name = document.getElementById('newFolderNameInput').value.trim();
         if (!name) return showToast(state.lang === 'bn' ? 'নাম লিখুন' : 'Please enter a folder name', 'error');
         const kind = document.getElementById('newFolderKindSelect')?.value || 'tg_group';
+        const autoLock = !!document.getElementById('nfAutoLockChk')?.checked;
+        const autoBackup = !!document.getElementById('nfAutoBackupChk')?.checked;
+        const uploadNow = !!document.getElementById('nfUploadNowChk')?.checked;
         const labelMap = { tg_group: 'Private Group', linked_channel: 'Linked Channel', saved_messages: 'Saved Messages' };
+        const newId = 'f_' + Date.now();
         state.folders.unshift({
-          id: 'f_' + Date.now(),
+          id: newId,
           name,
           parentId: state.currentFolderId,
           color: selectedColor,
           kind,
+          autoLock,
+          autoBackup,
           tgLabel: labelMap[kind] || 'Private Group',
           createdAt: new Date().toISOString(),
           starred: false
         });
+        if (uploadNow) {
+          state.view = 'cloud';
+          state.currentFolderId = newId;
+        }
         saveState();
         closeModal();
         render();
         showToast(state.lang === 'bn' ? `"${name}" ফোল্ডার তৈরি হয়েছে` : `Folder "${name}" created`, 'success');
+        if (uploadNow) setTimeout(() => document.getElementById('fileUploadInput')?.click(), 180);
       };
       setTimeout(() => { const ni = document.getElementById('newFolderNameInput'); ni?.focus(); ni?.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('createFolderConfirmBtn').click(); }); }, 40);
     }
@@ -3498,7 +3571,15 @@
       if (!f) return;
       openModal(f.name, `
         <div class="space-y-1.5 text-sm">
-          <div class="text-[11px] text-subtle-theme mb-3">${formatBytes(f.size)} · ${formatDate(f.createdAt)}${f.note ? ' · ' + escapeHtml(f.note) : ''}</div>
+          ${(() => {
+            const loc = getFileLocationInfo(f);
+            return `<div class="p-2.5 rounded-xl bg-slate-400/10 border border-theme mb-3 space-y-1 text-[11px]">
+              <div class="text-subtle-theme">${formatBytes(f.size)} · ${formatDate(f.createdAt)}</div>
+              <div class="font-semibold flex items-center gap-1.5"><i data-lucide="folder" class="w-3.5 h-3.5 text-sky-500"></i><span>${escapeHtml(loc.folderPath)}</span></div>
+              <div class="font-medium flex items-center gap-1.5 ${loc.isTg ? 'text-emerald-500' : 'text-amber-500'}"><i data-lucide="${loc.isTg ? 'check-circle-2' : 'hard-drive'}" class="w-3.5 h-3.5"></i><span>${escapeHtml(loc.backend)}</span></div>
+              ${!loc.isTg ? `<div class="text-[10px] text-subtle-theme">${state.lang === 'bn' ? 'টেলিগ্রামে দেখতে Settings / Sign In থেকে Bot Token ও Chat ID কানেক্ট করে ফাইল আপলোড করুন।' : 'To see this in Telegram, connect Bot Token & Chat ID in Sign In / Settings.'}</div>` : ''}
+            </div>`;
+          })()}
           <button data-act="preview" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-400/15 font-medium"><i data-lucide="eye" class="w-4 h-4 text-sky-600"></i> ${state.lang === 'bn' ? 'প্রিভিউ দেখুন' : 'Preview'}</button>
           <button data-act="share" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-400/15 font-medium"><i data-lucide="link" class="w-4 h-4 text-emerald-600"></i> ${state.lang === 'bn' ? 'শেয়ার করুন (Telegram / Drive)' : 'Share (Telegram / Drive)'}</button>
           <button data-act="rename" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-400/15 font-medium"><i data-lucide="edit-3" class="w-4 h-4 text-violet-600"></i> ${state.lang === 'bn' ? 'নাম পরিবর্তন' : 'Rename'}</button>
@@ -3828,7 +3909,8 @@
       const f = activeLightboxList[activeLightboxIndex];
       if (!f) return;
       document.getElementById('lbTitle').textContent = f.name;
-      document.getElementById('lbMeta').textContent = `${formatBytes(f.size)} · ${formatDate(f.createdAt)}${f.chunks > 1 ? ` · ${f.chunks} Telegram parts` : ''}`;
+      const loc = getFileLocationInfo(f);
+      document.getElementById('lbMeta').textContent = `${formatBytes(f.size)} · ${formatDate(f.createdAt)} · ${loc.folderPath} · ${loc.backend}${f.chunks > 1 ? ` · ${f.chunks} parts` : ''}`;
       const starBtn = document.getElementById('lbStarBtn');
       starBtn.className = `p-2 rounded-xl hover:bg-white/10 ${f.starred ? 'text-amber-400' : 'text-white'}`;
       starBtn.innerHTML = `<i data-lucide="star" class="w-4 h-4 ${f.starred ? 'fill-current' : ''}"></i>`;
@@ -3995,6 +4077,25 @@
       };
 
       // Quick inline buttons
+      const inFUp = document.getElementById('inFolderUploadBtn');
+      if (inFUp) inFUp.onclick = () => document.getElementById('fileUploadInput')?.click();
+      const inFBk = document.getElementById('inFolderBackupBtn');
+      if (inFBk) inFBk.onclick = () => {
+        const curF = state.folders.find(x => x.id === state.currentFolderId);
+        if (!curF) return;
+        curF.autoBackup = !curF.autoBackup;
+        saveState(); render();
+        showToast(curF.autoBackup ? (state.lang === 'bn' ? 'এই ফোল্ডারে অটো-ব্যাকআপ চালু হয়েছে' : 'Auto-backup enabled for folder') : (state.lang === 'bn' ? 'অটো-ব্যাকআপ বন্ধ হয়েছে' : 'Auto-backup disabled'), 'success');
+      };
+      const inFLk = document.getElementById('inFolderLockBtn');
+      if (inFLk) inFLk.onclick = () => {
+        const curF = state.folders.find(x => x.id === state.currentFolderId);
+        if (!curF) return;
+        curF.autoLock = !curF.autoLock;
+        saveState(); render();
+        showToast(curF.autoLock ? (state.lang === 'bn' ? 'এই ফোল্ডারে অটো-লক চালু হয়েছে' : 'Auto-lock enabled for folder') : (state.lang === 'bn' ? 'অটো-লক বন্ধ হয়েছে' : 'Auto-lock disabled'), 'info');
+      };
+
       const emptyUpload = document.getElementById('emptyUploadBtn');
       if (emptyUpload) emptyUpload.onclick = () => document.getElementById('fileUploadInput').click();
       const emptyNF = document.getElementById('emptyNewFolderBtn');
@@ -4256,6 +4357,50 @@
       };
 
       window.addEventListener('keydown', (e) => {
+        const tag = (e.target?.tagName || '').toLowerCase();
+        const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
+
+        // 1. Physical keyboard PIN entry for App Lock overlay
+        const appLockEl = document.getElementById('appLockOverlay');
+        const appLockOpen = appLockEl && !appLockEl.classList.contains('hidden');
+        if (appLockOpen && !isTyping) {
+          if (/^[0-9]$/.test(e.key)) {
+            e.preventDefault();
+            document.querySelector(`[data-applock-key="${e.key}"]`)?.click();
+            return;
+          }
+          if (e.key === 'Backspace') {
+            e.preventDefault();
+            document.querySelector('[data-applock-key="⌫"]')?.click();
+            return;
+          }
+          if (e.key === 'Escape' || e.key === 'c' || e.key === 'C') {
+            e.preventDefault();
+            document.querySelector('[data-applock-key="C"]')?.click();
+            return;
+          }
+        }
+
+        // 2. Physical keyboard PIN entry for Private Vault lock screen
+        const vaultLockedActive = state.view === 'vault' && !state.vaultUnlocked && !appLockOpen;
+        if (vaultLockedActive && !isTyping) {
+          if (/^[0-9]$/.test(e.key)) {
+            e.preventDefault();
+            document.querySelector(`[data-pin-key="${e.key}"]`)?.click();
+            return;
+          }
+          if (e.key === 'Backspace') {
+            e.preventDefault();
+            document.querySelector('[data-pin-key="⌫"]')?.click();
+            return;
+          }
+          if (e.key === 'Escape' || e.key === 'c' || e.key === 'C') {
+            e.preventDefault();
+            document.querySelector('[data-pin-key="C"]')?.click();
+            return;
+          }
+        }
+
         const lbOpen = !document.getElementById('lightboxModal').classList.contains('hidden');
         if (!lbOpen) return;
         if (e.key === 'Escape') document.getElementById('lightboxModal').classList.add('hidden');
@@ -4825,12 +4970,23 @@
       if (dEn) dEn.onchange = () => { state.autoBackup.dailyEnabled = dEn.checked; saveState(); };
 
       const dTime = document.getElementById('dailyBackupTimeInput');
-      if (dTime) dTime.onchange = () => {
-        state.autoBackup.dailyTime = dTime.value || '02:00';
+      const saveDTimeBtn = document.getElementById('saveDailyTimeBtn');
+      const applyManualTime = () => {
+        if (!dTime) return;
+        const val = (dTime.value || '').trim();
+        if (!/^([01]?\d|2[0-3]):([0-5]\d)$/.test(val)) {
+          showToast(state.lang === 'bn' ? 'সঠিক সময় লিখুন (HH:MM, যেমন 09:30 বা 22:15)' : 'Enter valid time (HH:MM, e.g. 09:30 or 22:15)', 'error');
+          return;
+        }
+        const [hh, mm] = val.split(':');
+        const normalized = hh.padStart(2, '0') + ':' + mm;
+        state.autoBackup.dailyTime = normalized;
         saveState();
         render();
-        showToast(state.lang === 'bn' ? `ডেইলি টাইমার সেট হয়েছে: ${state.autoBackup.dailyTime}` : `Daily backup set for ${state.autoBackup.dailyTime}`, 'success');
+        showToast(state.lang === 'bn' ? `ডেইলি টাইমার সেট হয়েছে: ${normalized}` : `Daily backup set for ${normalized}`, 'success');
       };
+      if (saveDTimeBtn) saveDTimeBtn.onclick = applyManualTime;
+      if (dTime) dTime.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyManualTime(); } });
 
       const dupSel = document.getElementById('duplicatePolicySelect');
       if (dupSel) dupSel.onchange = () => {
