@@ -271,7 +271,7 @@
     }
     .overlay-screen.visible { display: flex; }
   
-    /* === iPhone & Mobile-First Polish (v3.0) === */
+    /* === iPhone & Mobile-First Polish (v3.1) === */
     html, body {
       width: 100%;
       max-width: 100vw;
@@ -603,7 +603,7 @@
         <button data-view="vault" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm">
           <i data-lucide="shield-check" class="w-4 h-4 shrink-0"></i>
           <span class="truncate flex-1 text-left" data-i18n="navVault">Private Vault</span>
-          <i id="sidebarVaultLockIcon" data-lucide="lock" class="w-3.5 h-3.5 opacity-70"></i>
+          <span id="sidebarVaultLockIcon" class="inline-flex items-center"><i data-lucide="lock" class="w-3.5 h-3.5 opacity-70"></i></span>
         </button>
         <button data-view="tools" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm">
           <i data-lucide="layout-grid" class="w-4 h-4 shrink-0"></i>
@@ -1520,46 +1520,50 @@
         el.placeholder = t(el.dataset.i18nPlaceholder);
       });
 
-      document.getElementById('langToggleLabel').textContent = state.lang === 'bn' ? 'EN' : 'বাংলা';
+      const langLbl = document.getElementById('langToggleLabel'); if (langLbl) langLbl.textContent = state.lang === 'bn' ? 'EN' : 'বাংলা';
 
-      const themeIcon = document.getElementById('themeToggleIcon');
-      themeIcon.setAttribute('data-lucide', state.theme === 'dark' ? 'moon' : state.theme === 'light' ? 'sun' : 'sparkles');
+      const themeBtn = document.getElementById('themeToggleBtn');
+      if (themeBtn) {
+        const iconName = state.theme === 'dark' ? 'moon' : state.theme === 'light' ? 'sun' : 'sparkles';
+        themeBtn.innerHTML = `<i data-lucide="${iconName}" class="w-4 h-4 text-sky-500"></i>`;
+      }
 
       // Connection dot
       const dot = document.getElementById('connDot');
       const label = document.getElementById('connLabel');
       const hdrSignIn = document.getElementById('headerSignInLabel');
       if (state.telegram.connected && state.telegram.botToken && state.telegram.chatId) {
-        dot.className = 'w-2 h-2 rounded-full bg-sky-500 animate-pulse';
-        label.textContent = t('tgConnected');
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-sky-500 animate-pulse';
+        if (label) label.textContent = t('tgConnected');
         if (hdrSignIn) hdrSignIn.textContent = state.lang === 'bn' ? 'কানেক্টেড ✓' : 'Connected ✓';
       } else if (state.telegram.signedInViaPhone && state.telegram.phone) {
-        dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
         const p = state.telegram.phone;
         const masked = p.length > 6 ? p.slice(0, 6) + '•••' + p.slice(-2) : p;
-        label.textContent = masked;
+        if (label) label.textContent = masked;
         if (hdrSignIn) hdrSignIn.textContent = masked;
       } else {
-        dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
-        label.textContent = t('localReady');
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        if (label) label.textContent = t('localReady');
         if (hdrSignIn) hdrSignIn.textContent = state.lang === 'bn' ? 'সাইন ইন' : 'Sign in';
       }
 
       // Sidebar counts & storage bar
       const starCount = state.files.filter(f => !f.trashed && !f.inVault && f.starred).length;
       const trashCount = state.files.filter(f => f.trashed).length;
-      document.getElementById('sidebarStarCount').textContent = starCount;
+      const starEl = document.getElementById('sidebarStarCount'); if (starEl) starEl.textContent = starCount;
       const trashEl = document.getElementById('sidebarTrashCount');
-      trashEl.textContent = trashCount;
-      trashEl.classList.toggle('hidden', trashCount === 0);
+      if (trashEl) { trashEl.textContent = trashCount; trashEl.classList.toggle('hidden', trashCount === 0); }
 
-      const lockIcon = document.getElementById('sidebarVaultLockIcon');
-      lockIcon.setAttribute('data-lucide', state.vaultUnlocked ? 'unlock' : 'lock');
+      const lockEl = document.getElementById('sidebarVaultLockIcon');
+      if (lockEl) {
+        lockEl.innerHTML = `<i data-lucide="${state.vaultUnlocked ? 'unlock' : 'lock'}" class="w-3.5 h-3.5 opacity-75"></i>`;
+      }
 
       const totalBytes = state.files.filter(f => !f.trashed).reduce((a, b) => a + (b.size || 0), 0);
-      document.getElementById('sidebarStorageText').textContent = formatBytes(totalBytes) + (state.lang === 'bn' ? ' ব্যবহৃত' : ' used');
+      const stTxt = document.getElementById('sidebarStorageText'); if (stTxt) stTxt.textContent = formatBytes(totalBytes) + (state.lang === 'bn' ? ' ব্যবহৃত' : ' used');
       const pct = Math.min(92, Math.max(6, Math.round((totalBytes / (10 * 1024 * 1024 * 1024)) * 100)));
-      document.getElementById('sidebarStorageBar').style.width = pct + '%';
+      const stBar = document.getElementById('sidebarStorageBar'); if (stBar) stBar.style.width = pct + '%';
 
       // Active nav highlight
       document.querySelectorAll('#sidebarNav .nav-btn').forEach(btn => {
@@ -1571,7 +1575,7 @@
         btn.classList.toggle('text-subtle-theme', !active);
       });
 
-      lucide.createIcons();
+      try { if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons(); } catch (e) {}
     }
 
     // =========================================================================
@@ -2082,14 +2086,19 @@
     }
 
     function render() {
-      applyThemeAndLang();
       const main = document.getElementById('mainContent');
+      try {
+        applyThemeAndLang();
+      } catch (e) {
+        console.error('applyThemeAndLang error:', e);
+      }
+      if (!main) return;
 
       // Global search overrides view gracefully
       if (state.searchQuery.trim().length > 0 && state.view !== 'settings' && state.view !== 'vault') {
         main.innerHTML = renderSearchResults(state.searchQuery.trim());
         bindDynamicEvents();
-        lucide.createIcons();
+        try { if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons(); } catch (e) {}
         return;
       }
 
@@ -2106,7 +2115,7 @@
         default:         main.innerHTML = renderCloudView();
       }
       bindDynamicEvents();
-      lucide.createIcons();
+      try { if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons(); } catch (e) {}
     }
 
     function sortFiles(list) {
@@ -2751,7 +2760,7 @@
     function renderSettingsView() {
       return `
         <div class="animate-fade max-w-2xl space-y-5">
-          ${renderToolbar(t('navSettings') + ' · v3.0', state.lang === 'bn' ? 'টেলিগ্রাম সিঙ্ক, থিম, অটো-ব্যাকআপ ও মোবাইল আপডেট (v3.0)' : 'Telegram sync, themes, auto-backup & mobile edition (v3.0)', false)}
+          ${renderToolbar(t('navSettings') + ' · v3.1', state.lang === 'bn' ? 'টেলিগ্রাম সিঙ্ক, থিম, অটো-ব্যাকআপ ও মোবাইল আপডেট (v3.1)' : 'Telegram sync, themes, auto-backup & mobile edition (v3.1)', false)}
 
           <!-- Email + PIN Account & Persistent Session Card -->
           <div class="card-item rounded-2xl p-5">
