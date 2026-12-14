@@ -271,7 +271,7 @@
     }
     .overlay-screen.visible { display: flex; }
   
-    /* === iPhone & Mobile-First Polish (v3.4) === */
+    /* === iPhone & Mobile-First Polish (v3.5) === */
     html, body {
       width: 100%;
       max-width: 100vw;
@@ -1142,6 +1142,84 @@
     const STORAGE_KEY = 'pipbox_state_v2';
     let state = loadState();
     if (state.hasConnectedTelegram) { clearSampleData(); }
+    let selectMode = false;
+    let selectedFileIds = new Set();
+
+    function time24To12(t24) {
+      const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec((t24 || '02:00').trim());
+      if (!m) return { hhmm: '02:00', ampm: 'AM' };
+      let h = parseInt(m[1], 10);
+      const min = m[2];
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12;
+      if (h === 0) h = 12;
+      return { hhmm: String(h).padStart(2, '0') + ':' + min, ampm };
+    }
+
+    function time12To24(hhmm, ampm) {
+      const m = /^(\d{1,2}):([0-5]\d)$/.exec((hhmm || '').trim());
+      if (!m) return null;
+      let h = parseInt(m[1], 10);
+      const min = m[2];
+      if (h < 1 || h > 12) return null;
+      if (ampm === 'PM' && h !== 12) h += 12;
+      if (ampm === 'AM' && h === 12) h = 0;
+      return String(h).padStart(2, '0') + ':' + min;
+    }
+
+    function renderBulkActionBar() {
+      if (!selectMode) return '';
+      const count = selectedFileIds.size;
+      return `<div class="sticky top-0 z-20 mb-4 p-2.5 rounded-2xl glass-strong border border-sky-500/35 flex flex-wrap items-center justify-between gap-2 animate-fade">
+        <div class="text-xs font-bold flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded-lg bg-sky-600 text-white">${count}</span>
+          <span>${state.lang === 'bn' ? 'টি সিলেক্ট করা হয়েছে' : 'selected'}</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button id="bulkSelectAllBtn" type="button" class="px-2.5 py-1.5 rounded-xl card-item text-xs font-semibold">${state.lang === 'bn' ? 'সব সিলেক্ট' : 'Select All'}</button>
+          <button id="bulkMoveBtn" type="button" ${count === 0 ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1">
+            <i data-lucide="folder-input" class="w-3.5 h-3.5"></i><span>${state.lang === 'bn' ? 'মুভ' : 'Move'}</span>
+          </button>
+          <button id="bulkDeleteBtn" type="button" ${count === 0 ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i><span>${state.lang === 'bn' ? 'ডিলিট' : 'Delete'}</span>
+          </button>
+          <button id="bulkCancelBtn" type="button" class="px-2.5 py-1.5 rounded-xl card-item text-xs font-semibold">${state.lang === 'bn' ? 'বাতিল' : 'Cancel'}</button>
+        </div>
+      </div>`;
+    }
+
+    function openBulkMoveModal() {
+      if (!selectedFileIds.size) return;
+      openModal(state.lang === 'bn' ? `${selectedFileIds.size}টি ফাইল মুভ করুন` : `Move ${selectedFileIds.size} file(s)`, `
+        <div class="space-y-1.5 max-h-64 overflow-y-auto">
+          <button data-bulk-move-to="" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-400/15 text-sm font-medium">
+            <i data-lucide="home" class="w-4 h-4 text-sky-600"></i> ${t('navCloud')} (Root)
+          </button>
+          ${state.folders.map(fd => `
+            <button data-bulk-move-to="${fd.id}" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-400/15 text-sm font-medium">
+              <i data-lucide="folder" class="w-4 h-4" style="color:${getColorMeta(fd.color).hex}"></i> ${escapeHtml(fd.name)}
+            </button>
+          `).join('')}
+        </div>
+      `);
+      document.querySelectorAll('[data-bulk-move-to]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const targetFolderId = btn.dataset.bulkMoveTo || null;
+          let moved = 0;
+          state.files.forEach(f => {
+            if (selectedFileIds.has(f.id)) {
+              f.folderId = targetFolderId;
+              moved++;
+            }
+          });
+          selectedFileIds.clear();
+          selectMode = false;
+          saveState(); closeModal(); render();
+          showToast(state.lang === 'bn' ? `${moved}টি ফাইল সরানো হয়েছে` : `Moved ${moved} file(s)`, 'success');
+        });
+      });
+    }
+
     let activeLightboxList = [];
     let activeLightboxIndex = 0;
     let lbZoomed = false;
@@ -2287,7 +2365,7 @@
 
       // Grid View Card
       return `
-        <div class="card-item rounded-2xl overflow-hidden flex flex-col group">
+        <div class="card-item rounded-2xl overflow-hidden flex flex-col group ${selectMode && selectedFileIds.has(file.id) ? 'ring-2 ring-sky-500 bg-sky-500/10' : ''}">
           <div data-preview-file="${file.id}" class="relative aspect-[4/3] w-full cursor-pointer overflow-hidden flex items-center justify-center ${iconMeta.bg}">
             ${isMedia
               ? `<img loading="lazy" decoding="async" src="${preview}" alt="${escapeHtml(file.name)}" class="w-full h-full object-cover transition duration-300 group-hover:scale-105">`
@@ -2311,11 +2389,15 @@
                 ${file.chunks} parts
               </div>
             ` : ''}
-            ${!isTrash ? `
+            ${selectMode ? `
+              <div class="absolute top-2 right-2 w-6 h-6 rounded-full flex items-center justify-center shadow ${selectedFileIds.has(file.id) ? 'bg-sky-600 text-white' : 'bg-slate-900/55 border border-white/70 text-transparent'}">
+                <i data-lucide="check" class="w-3.5 h-3.5"></i>
+              </div>
+            ` : (!isTrash ? `
               <button data-star-file="${file.id}" class="absolute top-2 right-2 p-1.5 rounded-full bg-slate-900/50 backdrop-blur-sm ${file.starred ? 'text-amber-400' : 'text-white/80 hover:text-white'} transition" title="Star">
                 <i data-lucide="star" class="w-3.5 h-3.5 ${file.starred ? 'fill-current' : ''}"></i>
               </button>
-            ` : ''}
+            ` : '')}
           </div>
           <div class="p-3 flex items-center gap-2 min-w-0">
             <div data-preview-file="${file.id}" class="min-w-0 flex-1 cursor-pointer">
@@ -2409,7 +2491,7 @@
                 </button>
                 <div class="flex items-center gap-1 rounded-xl ${state.autoBackup?.dailyEnabled ? 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/30' : 'card-item text-muted-theme'} px-1.5 py-0.5">
                   <button id="homeAutoBackupToggleBtn" type="button" class="px-1.5 py-1 text-xs font-semibold flex items-center gap-1">
-                    <i data-lucide="clock" class="w-3.5 h-3.5"></i><span>${escapeHtml(state.autoBackup?.dailyTime || '02:00')}</span>
+                    <i data-lucide="clock" class="w-3.5 h-3.5"></i><span>${(() => { const t12 = time24To12(state.autoBackup?.dailyTime || '02:00'); return t12.hhmm + ' ' + t12.ampm; })()}</span>
                   </button>
                   <button id="homeAutoBackupGearBtn" type="button" class="p-1 rounded-lg hover:bg-white/15 transition" title="${state.lang === 'bn' ? 'অটো-ব্যাকআপ সেটিংস' : 'Auto-Backup Settings'}">
                     <i data-lucide="settings" class="w-3.5 h-3.5"></i>
@@ -2510,22 +2592,17 @@
               <button id="inFolderUploadDirBtn" type="button" class="px-3 py-1.5 rounded-xl bg-violet-600/90 hover:bg-violet-700 text-white text-xs font-semibold flex items-center gap-1.5 transition">
                 <i data-lucide="folder-up" class="w-3.5 h-3.5"></i><span>${state.lang === 'bn' ? 'ফোল্ডার আপলোড' : 'Upload Folder'}</span>
               </button>
-              <div class="flex items-center gap-1 rounded-xl ${curF.autoBackup ? 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/30' : 'bg-slate-400/12 text-muted-theme'} px-1 py-0.5">
-                <button id="inFolderBackupBtn" type="button" class="px-2 py-1 text-xs font-semibold flex items-center gap-1.5">
-                  <i data-lucide="clock" class="w-3.5 h-3.5"></i><span>${curF.autoBackup ? (state.lang === 'bn' ? 'অটো ব্যাকআপ: চালু' : 'Auto Backup: ON') : (state.lang === 'bn' ? 'অটো ব্যাকআপ' : 'Auto Backup')}</span>
-                </button>
-                <button id="inFolderBackupGearBtn" type="button" class="p-1 rounded-lg hover:bg-white/15 transition" title="${state.lang === 'bn' ? 'অটো-ব্যাকআপ সেটিংস' : 'Auto-Backup Settings'}">
-                  <i data-lucide="settings" class="w-3.5 h-3.5"></i>
-                </button>
-              </div>
-              <div class="flex items-center gap-1">
-                <input id="inFolderTimerInput" type="text" inputmode="numeric" maxlength="5" placeholder="HH:MM" value="${escapeHtml(state.autoBackup?.dailyTime || '02:00')}" class="input-field w-20 px-2 py-1 rounded-xl text-xs font-semibold text-center" title="${state.lang === 'bn' ? 'ডেইলি ব্যাকআপ সময়' : 'Daily backup time'}">
-                <button id="inFolderSaveTimerBtn" type="button" class="px-2.5 py-1 rounded-xl bg-sky-500/15 text-sky-500 hover:bg-sky-500/25 text-xs font-semibold">${state.lang === 'bn' ? 'টাইম সেট' : 'Set'}</button>
-              </div>
-              <button id="inFolderLockBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${curF.autoLock ? 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30' : 'bg-slate-400/12 text-muted-theme'}">
-                <i data-lucide="${curF.autoLock ? 'lock' : 'unlock'}" class="w-3.5 h-3.5"></i><span>${curF.autoLock ? (state.lang === 'bn' ? 'লক: চালু' : 'Lock: ON') : (state.lang === 'bn' ? 'অটো-লক' : 'Auto-lock')}</span>
+              <button id="inFolderBackupBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${curF.autoBackup ? 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/30' : 'bg-slate-400/12 text-muted-theme'}">
+                <i data-lucide="clock" class="w-3.5 h-3.5"></i><span>${state.lang === 'bn' ? 'অটো ব্যাকআপ' : 'Auto Backup'}</span>
               </button>
-            </div>`;
+              <button id="inFolderLockBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${curF.autoLock ? 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30' : 'bg-slate-400/12 text-muted-theme'}">
+                <i data-lucide="${curF.autoLock ? 'lock' : 'unlock'}" class="w-3.5 h-3.5"></i><span>${curF.autoLock ? (state.lang === 'bn' ? 'অটো লক: চালু' : 'Auto Lock: ON') : (state.lang === 'bn' ? 'অটো লক' : 'Auto Lock')}</span>
+              </button>
+              <button id="toggleSelectModeBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${selectMode ? 'bg-sky-600 text-white' : 'bg-slate-400/12 text-muted-theme'}">
+                <i data-lucide="check-square" class="w-3.5 h-3.5"></i><span>${selectMode ? (state.lang === 'bn' ? 'সিলেক্ট চালু' : 'Selecting') : (state.lang === 'bn' ? 'সিলেক্ট' : 'Select')}</span>
+              </button>
+            </div>
+            ${renderBulkActionBar()}`;
           })()}
           ${folderSection}
           ${filesSection}
@@ -2555,7 +2632,11 @@
           <button data-gfilter="all" class="px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition ${state.galleryFilter === 'all' ? 'bg-sky-600 text-white' : 'card-item text-muted-theme'}">${t('allMedia')} (${state.files.filter(f => !f.trashed && !f.inVault && (f.type === 'image' || f.type === 'video')).length})</button>
           <button data-gfilter="photo" class="px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition ${state.galleryFilter === 'photo' ? 'bg-sky-600 text-white' : 'card-item text-muted-theme'}">${t('photos')}</button>
           <button data-gfilter="video" class="px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition ${state.galleryFilter === 'video' ? 'bg-sky-600 text-white' : 'card-item text-muted-theme'}">${t('videos')}</button>
+          <button id="galToggleSelectBtn" type="button" class="ml-auto px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 flex items-center gap-1.5 transition ${selectMode ? 'bg-sky-600 text-white' : 'card-item text-muted-theme'}">
+            <i data-lucide="check-square" class="w-3.5 h-3.5"></i><span>${state.lang === 'bn' ? 'সিলেক্ট' : 'Select'}</span>
+          </button>
         </div>
+        ${renderBulkActionBar()}
       `;
 
       const banner = `
@@ -2847,7 +2928,7 @@
     function renderSettingsView() {
       return `
         <div class="animate-fade max-w-2xl space-y-5">
-          ${renderToolbar(t('navSettings') + ' · v3.4', state.lang === 'bn' ? 'টেলিগ্রাম সিঙ্ক, থিম, অটো-ব্যাকআপ ও মোবাইল আপডেট (v3.4)' : 'Telegram sync, themes, auto-backup & mobile edition (v3.4)', false)}
+          ${renderToolbar(t('navSettings') + ' · v3.5', state.lang === 'bn' ? 'টেলিগ্রাম সিঙ্ক, থিম, অটো-ব্যাকআপ ও মোবাইল আপডেট (v3.5)' : 'Telegram sync, themes, auto-backup & mobile edition (v3.5)', false)}
 
           <!-- Email + PIN Account & Persistent Session Card -->
           <div class="card-item rounded-2xl p-5">
@@ -3278,28 +3359,31 @@
     }
 
     function openAutoBackupSettingsModal() {
-      openModal(state.lang === 'bn' ? 'অটো-ব্যাকআপ সেটিংস' : 'Auto-Backup Settings', `
+      const t12 = time24To12(state.autoBackup?.dailyTime || '02:00');
+      openModal(state.lang === 'bn' ? 'অটো ব্যাকআপ সেটিংস' : 'Auto Backup Settings', `
         <div class="space-y-4">
-          <p class="text-xs text-subtle-theme leading-relaxed">
-            ${state.lang === 'bn' ? 'কোন কোন ফোল্ডার ও ফাইল অটোমেটিক ব্যাকআপ হবে তা এখানে সিলেক্ট করুন।' : 'Choose what gets automatically backed up.'}
-          </p>
-
-          <div class="p-3 rounded-xl bg-slate-400/10 border border-theme space-y-2.5">
+          <div class="p-3 rounded-xl bg-slate-400/10 border border-theme space-y-3">
             <label class="flex items-center justify-between gap-2 cursor-pointer text-xs font-semibold">
-              <span>${state.lang === 'bn' ? 'ডেইলি অটো-ব্যাকআপ টাইমার চালু' : 'Enable Daily Backup Timer'}</span>
+              <span>${state.lang === 'bn' ? 'প্রতিদিন এই সময়ে অটো ব্যাকআপ হবে' : 'Run daily auto backup at this time'}</span>
               <input id="abModalTimerChk" type="checkbox" ${state.autoBackup?.dailyEnabled ? 'checked' : ''} class="w-4 h-4 accent-emerald-600 rounded">
             </label>
             <div class="flex items-center gap-2">
-              <input id="abModalTimeInput" type="text" inputmode="numeric" maxlength="5" placeholder="HH:MM (যেমন 21:30)" value="${escapeHtml(state.autoBackup?.dailyTime || '02:00')}" class="input-field w-full px-3 py-1.5 rounded-xl text-sm font-semibold tracking-wide">
-              <button id="abModalSaveTimeBtn" type="button" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shrink-0">${state.lang === 'bn' ? 'সেভ' : 'Save'}</button>
-            </div>
-            <div>
-              <label class="block text-[11px] font-semibold mb-1 mt-1">${state.lang === 'bn' ? 'একই নামের ফাইল থাকলে কী হবে?' : 'Duplicate File Policy'}</label>
-              <select id="abModalDupSelect" class="input-field w-full px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
-                <option value="replace" ${state.autoBackup?.duplicatePolicy === 'replace' ? 'selected' : ''}>${state.lang === 'bn' ? 'পুরোনোটা রিপ্লেস করুন' : 'Replace existing'}</option>
-                <option value="skip" ${state.autoBackup?.duplicatePolicy === 'skip' ? 'selected' : ''}>${state.lang === 'bn' ? 'স্কিপ করুন' : 'Skip duplicate'}</option>
+              <input id="abModalTimeInput" type="text" inputmode="numeric" maxlength="5" placeholder="HH:MM (যেমন 09:30)" value="${escapeHtml(t12.hhmm)}" class="input-field flex-1 px-3 py-2 rounded-xl text-sm font-semibold tracking-wide text-center">
+              <select id="abModalAmPmSelect" class="input-field px-3 py-2 rounded-xl text-sm font-bold cursor-pointer">
+                <option value="AM" ${t12.ampm === 'AM' ? 'selected' : ''}>AM</option>
+                <option value="PM" ${t12.ampm === 'PM' ? 'selected' : ''}>PM</option>
               </select>
+              <button id="abModalSaveTimeBtn" type="button" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shrink-0">${state.lang === 'bn' ? 'সেভ' : 'Save'}</button>
             </div>
+            <p class="text-[11px] text-subtle-theme">${state.lang === 'bn' ? 'সময় সেট করুন (১:০০ থেকে ১২:৫৯) এবং পাশে AM/PM সিলেক্ট করুন।' : 'Enter time (01:00 to 12:59) and choose AM or PM.'}</p>
+          </div>
+
+          <div class="p-3 rounded-xl bg-slate-400/8 border border-theme">
+            <label class="block text-xs font-semibold mb-1.5">${state.lang === 'bn' ? 'একই নামের ফাইল থাকলে কী হবে?' : 'Duplicate File Policy'}</label>
+            <select id="abModalDupSelect" class="input-field w-full px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+              <option value="replace" ${state.autoBackup?.duplicatePolicy === 'replace' ? 'selected' : ''}>${state.lang === 'bn' ? 'পুরোনোটা রিপ্লেস করুন' : 'Replace existing'}</option>
+              <option value="skip" ${state.autoBackup?.duplicatePolicy === 'skip' ? 'selected' : ''}>${state.lang === 'bn' ? 'স্কিপ করুন' : 'Skip duplicate'}</option>
+            </select>
           </div>
 
           <div class="space-y-2">
@@ -3338,17 +3422,21 @@
       });
 
       const tInp = document.getElementById('abModalTimeInput');
+      const apSel = document.getElementById('abModalAmPmSelect');
       const saveBtn = document.getElementById('abModalSaveTimeBtn');
       const applyTime = () => {
-        const val = (tInp?.value || '').trim();
-        if (!/^([01]?\d|2[0-3]):([0-5]\d)$/.test(val)) {
-          showToast(state.lang === 'bn' ? 'সঠিক সময় লিখুন (HH:MM, যেমন 09:30 বা 22:15)' : 'Enter valid time (HH:MM)', 'error');
+        const hhmm = (tInp?.value || '').trim();
+        const ampm = apSel?.value || 'AM';
+        const t24 = time12To24(hhmm, ampm);
+        if (!t24) {
+          showToast(state.lang === 'bn' ? 'সঠিক সময় লিখুন (01:00–12:59)' : 'Enter valid time (01:00–12:59)', 'error');
           return;
         }
-        const [hh, mm] = val.split(':');
-        state.autoBackup.dailyTime = hh.padStart(2, '0') + ':' + mm;
+        state.autoBackup.dailyTime = t24;
+        state.autoBackup.dailyEnabled = true;
+        if (tChk) tChk.checked = true;
         saveState();
-        showToast(state.lang === 'bn' ? `ডেইলি টাইমার সেট হয়েছে: ${state.autoBackup.dailyTime}` : `Daily timer set: ${state.autoBackup.dailyTime}`, 'success');
+        showToast(state.lang === 'bn' ? `প্রতিদিনের ব্যাকআপ সময়: ${hhmm} ${ampm}` : `Daily backup set for ${hhmm} ${ampm}`, 'success');
       };
       if (saveBtn) saveBtn.onclick = applyTime;
       if (tInp) tInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyTime(); } });
@@ -4003,7 +4091,16 @@
 
       // File preview
       document.querySelectorAll('[data-preview-file]').forEach(el => {
-        el.addEventListener('click', () => openLightbox(el.dataset.previewFile));
+        el.addEventListener('click', () => {
+          const fid = el.dataset.previewFile;
+          if (selectMode) {
+            if (selectedFileIds.has(fid)) selectedFileIds.delete(fid);
+            else selectedFileIds.add(fid);
+            render();
+            return;
+          }
+          openLightbox(fid);
+        });
       });
 
       // File star
@@ -4109,24 +4206,7 @@
       // Quick inline buttons
       const inFDir = document.getElementById('inFolderUploadDirBtn');
       if (inFDir) inFDir.onclick = () => document.getElementById('folderUploadInput')?.click();
-      const inFGear = document.getElementById('inFolderBackupGearBtn');
       if (inFGear) inFGear.onclick = openAutoBackupSettingsModal;
-      const inFTimerInp = document.getElementById('inFolderTimerInput');
-      const inFTimerSave = document.getElementById('inFolderSaveTimerBtn');
-      const saveInlineTimer = () => {
-        const val = (inFTimerInp?.value || '').trim();
-        if (!/^([01]?\d|2[0-3]):([0-5]\d)$/.test(val)) {
-          showToast(state.lang === 'bn' ? 'সঠিক সময় লিখুন (HH:MM)' : 'Enter valid time (HH:MM)', 'error');
-          return;
-        }
-        const [hh, mm] = val.split(':');
-        state.autoBackup.dailyTime = hh.padStart(2, '0') + ':' + mm;
-        state.autoBackup.dailyEnabled = true;
-        saveState(); render();
-        showToast(state.lang === 'bn' ? `ডেইলি টাইমার সেট হয়েছে: ${state.autoBackup.dailyTime}` : `Daily timer set: ${state.autoBackup.dailyTime}`, 'success');
-      };
-      if (inFTimerSave) inFTimerSave.onclick = saveInlineTimer;
-      if (inFTimerInp) inFTimerInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveInlineTimer(); } });
 
       const homeUpF = document.getElementById('homeUploadFileBtn');
       if (homeUpF) homeUpF.onclick = () => document.getElementById('fileUploadInput')?.click();
@@ -4146,10 +4226,42 @@
       const inFBk = document.getElementById('inFolderBackupBtn');
       if (inFBk) inFBk.onclick = () => {
         const curF = state.folders.find(x => x.id === state.currentFolderId);
-        if (!curF) return;
-        curF.autoBackup = !curF.autoBackup;
+        if (curF) { curF.autoBackup = true; saveState(); }
+        openAutoBackupSettingsModal();
+      };
+
+      const togSelBtn = document.getElementById('toggleSelectModeBtn') || document.getElementById('galToggleSelectBtn');
+      if (togSelBtn) togSelBtn.onclick = () => {
+        selectMode = !selectMode;
+        if (!selectMode) selectedFileIds.clear();
+        render();
+      };
+      const bulkAll = document.getElementById('bulkSelectAllBtn');
+      if (bulkAll) bulkAll.onclick = () => {
+        const list = activeLightboxList || [];
+        if (selectedFileIds.size === list.length && list.length > 0) selectedFileIds.clear();
+        else list.forEach(f => selectedFileIds.add(f.id));
+        render();
+      };
+      const bulkMove = document.getElementById('bulkMoveBtn');
+      if (bulkMove) bulkMove.onclick = openBulkMoveModal;
+      const bulkDel = document.getElementById('bulkDeleteBtn');
+      if (bulkDel) bulkDel.onclick = () => {
+        if (!selectedFileIds.size) return;
+        let del = 0;
+        state.files.forEach(f => {
+          if (selectedFileIds.has(f.id)) { f.trashed = true; del++; }
+        });
+        selectedFileIds.clear();
+        selectMode = false;
         saveState(); render();
-        showToast(curF.autoBackup ? (state.lang === 'bn' ? 'এই ফোল্ডারে অটো-ব্যাকআপ চালু হয়েছে' : 'Auto-backup enabled for folder') : (state.lang === 'bn' ? 'অটো-ব্যাকআপ বন্ধ হয়েছে' : 'Auto-backup disabled'), 'success');
+        showToast(state.lang === 'bn' ? `${del}টি ফাইল ট্র্যাশে পাঠানো হয়েছে` : `Moved ${del} file(s) to Trash`, 'info');
+      };
+      const bulkCancel = document.getElementById('bulkCancelBtn');
+      if (bulkCancel) bulkCancel.onclick = () => {
+        selectMode = false;
+        selectedFileIds.clear();
+        render();
       };
       const inFLk = document.getElementById('inFolderLockBtn');
       if (inFLk) inFLk.onclick = () => {
