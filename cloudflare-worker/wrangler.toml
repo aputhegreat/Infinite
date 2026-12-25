@@ -1,0 +1,7 @@
+name = "infinite-tg-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Set secrets safely via Cloudflare Dashboard or CLI (never put tokens in this file!):
+#   npx wrangler secret put TELEGRAM_BOT_TOKEN
+#   npx wrangler secret put ALLOWED_ORIGIN
