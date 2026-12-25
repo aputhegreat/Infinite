@@ -1050,7 +1050,6 @@
       appVersion: 'v4.0',
       vaultUnlocked: false,
       hasConnectedTelegram: false,
-      vaultPin: '1234',
       security: {
         appLockEnabled: false,
         appLockPinHash: '',
@@ -1061,6 +1060,8 @@
       telegramByEmail: {},
       telegramBots: [],
       telegramBotsByEmail: {},
+      accountsByEmail: {},
+      dataByEmail: {},
       autoDeleteAfterUpload: false,
       linkedChats: [
         { id: 'lc_1', title: 'Saved Messages', handle: 'me', type: 'saved', count: 14 },
@@ -1252,8 +1253,10 @@
     // Runtime store (persisted safely in localStorage where size allows)
     const APP_VERSION = 'v4.0';
     const STORAGE_KEY = 'pipbox_state_v2';
+    const SAMPLE_FOLDER_IDS = new Set(['f_photos', 'f_docs', 'f_travel', 'f_backups', 'f_media']);
+    const SAMPLE_FILE_IDS = new Set(['file_1','file_2','file_3','file_4','file_5','file_6','file_7','file_8','file_9']);
     let state = loadState();
-    if (state.hasConnectedTelegram) { clearSampleData(); }
+    if (state.hasConnectedTelegram || state.account?.isLoggedIn) { clearSampleData(); }
     let selectMode = false;
     let selectedFileIds = new Set();
 
@@ -1349,15 +1352,38 @@
               ...DEFAULT_STATE.telegram,
               ...(parsed.telegram || {}),
               botToken: (() => {
-                if (parsed.telegram?.botToken) return parsed.telegram.botToken;
+                const isActive = !!(parsed.account?.email && parsed.account?.pinHash && parsed.account?.staySignedIn !== false && parsed.account?.isLoggedIn === true);
                 const emKey = (parsed.account?.email || '').trim().toLowerCase();
-                if (emKey && parsed.telegramByEmail?.[emKey]?.botToken) return parsed.telegramByEmail[emKey].botToken;
+                if (isActive && emKey && parsed.telegramByEmail?.[emKey]?.botToken) return parsed.telegramByEmail[emKey].botToken;
+                if (parsed.account?.isLoggedIn === false && parsed.account?.email) return '';
+                if (parsed.telegram?.botToken) return parsed.telegram.botToken;
                 try { return sessionStorage.getItem('pipbox_tg_tok') || ''; } catch (e) { return ''; }
               })()
             },
-            telegramByEmail: { ...(parsed.telegramByEmail || {}) },
+            telegramByEmail: (parsed.telegramByEmail && typeof parsed.telegramByEmail === 'object') ? { ...parsed.telegramByEmail } : {},
             telegramBots: Array.isArray(parsed.telegramBots) ? parsed.telegramBots : [],
-            telegramBotsByEmail: (parsed.telegramBotsByEmail && typeof parsed.telegramBotsByEmail === 'object') ? parsed.telegramBotsByEmail : {},
+            telegramBotsByEmail: (parsed.telegramBotsByEmail && typeof parsed.telegramBotsByEmail === 'object') ? { ...parsed.telegramBotsByEmail } : {},
+            accountsByEmail: (() => {
+              const map = (parsed.accountsByEmail && typeof parsed.accountsByEmail === 'object') ? { ...parsed.accountsByEmail } : {};
+              const legacyEm = (parsed.account?.email || '').trim().toLowerCase();
+              if (legacyEm && parsed.account?.pinHash && !map[legacyEm]) {
+                map[legacyEm] = { email: legacyEm, pinHash: parsed.account.pinHash, staySignedIn: parsed.account.staySignedIn !== false };
+              }
+              return map;
+            })(),
+            dataByEmail: (() => {
+              const map = (parsed.dataByEmail && typeof parsed.dataByEmail === 'object') ? { ...parsed.dataByEmail } : {};
+              const legacyEm = (parsed.account?.email || '').trim().toLowerCase();
+              if (legacyEm && parsed.account?.pinHash && !map[legacyEm] && parsed.account?.isLoggedIn) {
+                const rawF = Array.isArray(parsed.folders) ? parsed.folders : [];
+                const rawFiles = Array.isArray(parsed.files) ? parsed.files : [];
+                map[legacyEm] = {
+                  folders: rawF.filter(f => f && !f.isSample && !SAMPLE_FOLDER_IDS.has(f.id)),
+                  files: rawFiles.filter(f => f && !f.isSample && !SAMPLE_FILE_IDS.has(f.id))
+                };
+              }
+              return map;
+            })(),
             autoBackup: { ...DEFAULT_STATE.autoBackup, ...(parsed.autoBackup || {}) },
             security: { ...DEFAULT_STATE.security, ...(parsed.security || {}) },
             view: 'cloud',
@@ -1369,14 +1395,24 @@
             onboardingDone: !!(parsed.onboardingDone || (parsed.folders && parsed.folders.length) || (parsed.files && parsed.files.length) || parsed.account?.email || parsed.telegram?.botToken),
             account: (() => {
               const acc = { ...DEFAULT_STATE.account, ...(parsed.account || {}) };
-              if (acc.email && acc.staySignedIn !== false) acc.isLoggedIn = true;
+              acc.email = (acc.email || '').trim().toLowerCase();
+              // Only keep user signed in if they have a valid email + pinHash, staySignedIn enabled, AND explicitly signed in
+              acc.isLoggedIn = !!(acc.email && acc.pinHash && acc.staySignedIn !== false && acc.isLoggedIn === true);
               return acc;
             })(),
-            folders: Array.isArray(parsed.folders) ? parsed.folders.map(fd => ({
-              ...fd,
-              telegramLinks: Array.isArray(fd.telegramLinks) ? fd.telegramLinks : []
-            })) : DEFAULT_STATE.folders,
-            files: Array.isArray(parsed.files) ? parsed.files : DEFAULT_STATE.files,
+            folders: (() => {
+              const loggedIn = !!(parsed.account?.email && parsed.account?.pinHash && parsed.account?.staySignedIn !== false && parsed.account?.isLoggedIn === true);
+              const base = Array.isArray(parsed.folders) ? parsed.folders.map(fd => ({
+                ...fd,
+                telegramLinks: Array.isArray(fd.telegramLinks) ? fd.telegramLinks : []
+              })) : JSON.parse(JSON.stringify(DEFAULT_STATE.folders));
+              return loggedIn ? base.filter(f => f && !f.isSample && !SAMPLE_FOLDER_IDS.has(f.id)) : base;
+            })(),
+            files: (() => {
+              const loggedIn = !!(parsed.account?.email && parsed.account?.pinHash && parsed.account?.staySignedIn !== false && parsed.account?.isLoggedIn === true);
+              const base = Array.isArray(parsed.files) ? parsed.files : JSON.parse(JSON.stringify(DEFAULT_STATE.files));
+              return loggedIn ? base.filter(f => f && !f.isSample && !SAMPLE_FILE_IDS.has(f.id)) : base;
+            })(),
             vaultUnlocked: false // always lock vault on reload
           };
         }
@@ -1422,17 +1458,33 @@
             phone: state.telegram.phone || '',
             signedInViaPhone: !!state.telegram.signedInViaPhone
           },
+          accountsByEmail: (state.accountsByEmail && typeof state.accountsByEmail === 'object') ? { ...state.accountsByEmail } : {},
+          dataByEmail: (() => {
+            const map = (state.dataByEmail && typeof state.dataByEmail === 'object') ? { ...state.dataByEmail } : {};
+            const em = (state.account?.email || '').trim().toLowerCase();
+            if (state.account?.isLoggedIn && em) {
+              map[em] = {
+                folders: state.folders.filter(f => f && !f.isSample && !SAMPLE_FOLDER_IDS.has(f.id)),
+                files: state.files
+                  .filter(f => f && !f.isSample && !SAMPLE_FILE_IDS.has(f.id))
+                  .map(f => (f.dataUrl && f.dataUrl.length > 450000 && !Object.values(SAMPLE_PHOTOS).includes(f.dataUrl)) ? { ...f, dataUrl: '' } : f)
+              };
+            }
+            return map;
+          })(),
           telegramBots: Array.isArray(state.telegramBots) ? state.telegramBots : [],
           telegramBotsByEmail: (state.telegramBotsByEmail && typeof state.telegramBotsByEmail === 'object') ? state.telegramBotsByEmail : {},
           telegramByEmail: (() => {
             const map = { ...(state.telegramByEmail || {}) };
             const em = (state.account?.email || '').trim().toLowerCase();
-            if (em && (state.telegram.botToken || state.telegram.chatId)) {
-              map[em] = {
-                botToken: state.telegram.botToken || '',
-                chatId: state.telegram.chatId || '',
-                connected: !!state.telegram.connected
-              };
+            if (state.account?.isLoggedIn && em) {
+              if (state.telegram.botToken || state.telegram.chatId) {
+                map[em] = {
+                  botToken: state.telegram.botToken || '',
+                  chatId: state.telegram.chatId || '',
+                  connected: !!state.telegram.connected
+                };
+              }
             }
             return map;
           })(),
@@ -1453,19 +1505,157 @@
 
     // Memory blob map for uploaded files during session
 
-    const SAMPLE_FOLDER_IDS = new Set(['f_photos', 'f_docs', 'f_travel', 'f_backups', 'f_media']);
-    const SAMPLE_FILE_IDS = new Set(['file_1','file_2','file_3','file_4','file_5','file_6','file_7','file_8','file_9']);
+    function isSafeMediaUrl(url) {
+      if (!url || typeof url !== 'string') return false;
+      const trimmed = url.trim();
+      if (trimmed.startsWith('blob:')) return true;
+      if (/^https?:\/\//i.test(trimmed)) return true;
+      if (/^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,/i.test(trimmed)) return true;
+      if (/^data:(video|audio)\/[a-z0-9.+-]+;base64,/i.test(trimmed)) return true;
+      return false;
+    }
+
+    function stripProtoKeys(obj) {
+      if (!obj || typeof obj !== 'object') return {};
+      const out = {};
+      for (const k of Object.keys(obj)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        out[k] = obj[k];
+      }
+      return out;
+    }
+
+    function sanitizeImportedFolders(list) {
+      if (!Array.isArray(list)) return null;
+      return list.filter(item => item && typeof item === 'object' && typeof item.id === 'string' && typeof item.name === 'string')
+        .map(item => {
+          const clean = stripProtoKeys(item);
+          return {
+            id: String(clean.id).slice(0, 120),
+            name: String(clean.name).slice(0, 200),
+            parentId: clean.parentId ? String(clean.parentId).slice(0, 120) : null,
+            color: typeof clean.color === 'string' ? clean.color : 'sky',
+            kind: typeof clean.kind === 'string' ? clean.kind : 'tg_group',
+            tgLabel: typeof clean.tgLabel === 'string' ? clean.tgLabel.slice(0, 100) : '',
+            createdAt: typeof clean.createdAt === 'string' ? clean.createdAt : new Date().toISOString(),
+            starred: !!clean.starred,
+            autoBackup: !!clean.autoBackup,
+            autoLock: !!clean.autoLock,
+            telegramLinks: Array.isArray(clean.telegramLinks) ? clean.telegramLinks.filter(x => x && typeof x === 'object').map(stripProtoKeys) : [],
+            isSample: false
+          };
+        });
+    }
+
+    function sanitizeImportedFiles(list) {
+      if (!Array.isArray(list)) return null;
+      return list.filter(item => item && typeof item === 'object' && typeof item.id === 'string' && typeof item.name === 'string')
+        .map(item => {
+          const clean = stripProtoKeys(item);
+          return {
+            id: String(clean.id).slice(0, 120),
+            name: String(clean.name).slice(0, 260),
+            folderId: clean.folderId ? String(clean.folderId).slice(0, 120) : null,
+            type: typeof clean.type === 'string' ? clean.type : 'file',
+            mime: typeof clean.mime === 'string' ? clean.mime.slice(0, 120) : 'application/octet-stream',
+            size: Number.isFinite(Number(clean.size)) && Number(clean.size) >= 0 ? Number(clean.size) : 0,
+            createdAt: typeof clean.createdAt === 'string' ? clean.createdAt : new Date().toISOString(),
+            starred: !!clean.starred,
+            trashed: !!clean.trashed,
+            vault: !!clean.vault,
+            encryptedAES256: !!clean.encryptedAES256,
+            chunks: Number.isFinite(Number(clean.chunks)) && Number(clean.chunks) >= 1 ? Math.floor(Number(clean.chunks)) : 1,
+            dataUrl: isSafeMediaUrl(clean.dataUrl) ? clean.dataUrl : '',
+            note: typeof clean.note === 'string' ? clean.note.slice(0, 300) : '',
+            isSample: false
+          };
+        });
+    }
 
     function clearSampleData() {
       const beforeF = state.folders.length;
       const beforeFiles = state.files.length;
-      state.folders = state.folders.filter(f => !f.isSample && !SAMPLE_FOLDER_IDS.has(f.id));
-      state.files = state.files.filter(f => !f.isSample && !SAMPLE_FILE_IDS.has(f.id));
+      state.folders = state.folders.filter(f => f && !f.isSample && !SAMPLE_FOLDER_IDS.has(f.id));
+      state.files = state.files.filter(f => f && !f.isSample && !SAMPLE_FILE_IDS.has(f.id));
       if (state.currentFolderId && !state.folders.some(f => f.id === state.currentFolderId)) {
         state.currentFolderId = null;
       }
       return (beforeF - state.folders.length) + (beforeFiles - state.files.length);
     }
+
+    function switchToAccountWorkspace(email, { isNewAccount = false, migrateGuestReal = false } = {}) {
+      const em = (email || '').trim().toLowerCase();
+      if (!state.dataByEmail || typeof state.dataByEmail !== 'object') state.dataByEmail = {};
+      if (!state.telegramByEmail || typeof state.telegramByEmail !== 'object') state.telegramByEmail = {};
+      if (!state.telegramBotsByEmail || typeof state.telegramBotsByEmail !== 'object') state.telegramBotsByEmail = {};
+
+      const existing = state.dataByEmail[em];
+      if (existing && (Array.isArray(existing.folders) || Array.isArray(existing.files))) {
+        state.folders = (Array.isArray(existing.folders) ? existing.folders : []).filter(f => f && !f.isSample && !SAMPLE_FOLDER_IDS.has(f.id));
+        state.files = (Array.isArray(existing.files) ? existing.files : []).filter(f => f && !f.isSample && !SAMPLE_FILE_IDS.has(f.id));
+      } else if (isNewAccount && migrateGuestReal) {
+        // Carry over only real non-sample files created by the user in guest mode
+        state.folders = state.folders.filter(f => f && !f.isSample && !SAMPLE_FOLDER_IDS.has(f.id));
+        state.files = state.files.filter(f => f && !f.isSample && !SAMPLE_FILE_IDS.has(f.id));
+      } else {
+        state.folders = [];
+        state.files = [];
+      }
+      state.dataByEmail[em] = { folders: [...state.folders], files: [...state.files] };
+      state.currentFolderId = null;
+      state.searchQuery = '';
+      state.searchFilter = 'all';
+      state.vaultUnlocked = false;
+      activeVaultPass = '';
+
+      // Load Telegram config strictly scoped to this email (never leak another account's token)
+      const savedTg = state.telegramByEmail[em];
+      state.telegram = {
+        botToken: savedTg?.botToken || '',
+        chatId: savedTg?.chatId || '',
+        connected: !!(savedTg?.connected && savedTg?.botToken && savedTg?.chatId),
+        staySignedIn: true,
+        phone: '',
+        signedInViaPhone: false
+      };
+      state.telegramBots = Array.isArray(state.telegramBotsByEmail[em]) ? [...state.telegramBotsByEmail[em]] : [];
+      state.hasConnectedTelegram = !!(state.telegram.connected || state.hasConnectedTelegram);
+    }
+
+    function signOutActiveAccount() {
+      const em = (state.account?.email || '').trim().toLowerCase();
+      if (em) {
+        if (!state.dataByEmail) state.dataByEmail = {};
+        state.dataByEmail[em] = {
+          folders: state.folders.filter(f => f && !f.isSample && !SAMPLE_FOLDER_IDS.has(f.id)),
+          files: state.files.filter(f => f && !f.isSample && !SAMPLE_FILE_IDS.has(f.id))
+        };
+        if (!state.telegramByEmail) state.telegramByEmail = {};
+        if (state.telegram.botToken || state.telegram.chatId) {
+          state.telegramByEmail[em] = {
+            botToken: state.telegram.botToken || '',
+            chatId: state.telegram.chatId || '',
+            connected: !!state.telegram.connected
+          };
+        }
+        if (!state.telegramBotsByEmail) state.telegramBotsByEmail = {};
+        state.telegramBotsByEmail[em] = Array.isArray(state.telegramBots) ? [...state.telegramBots] : [];
+      }
+      state.account = { email: '', pinHash: '', staySignedIn: true, isLoggedIn: false };
+      state.telegram = { botToken: '', chatId: '', connected: false, staySignedIn: true, phone: '', signedInViaPhone: false };
+      state.telegramBots = [];
+      state.vaultUnlocked = false;
+      activeVaultPass = '';
+      state.currentFolderId = null;
+      state.searchQuery = '';
+      state.folders = JSON.parse(JSON.stringify(DEFAULT_STATE.folders));
+      state.files = JSON.parse(JSON.stringify(DEFAULT_STATE.files));
+      state.hasConnectedTelegram = false;
+      try { sessionStorage.removeItem('pipbox_tg_tok'); } catch (e) {}
+    }
+
+    let loginFailCount = 0;
+    let loginLockedUntil = 0;
 
     function onTelegramConnectedSuccess(username) {
       state.telegram.connected = true;
@@ -1632,6 +1822,7 @@
     async function decryptBytesAES256(combinedBuf, passphrase) {
       if (!passphrase || !window.crypto || !crypto.subtle) return null;
       const bytes = new Uint8Array(combinedBuf);
+      if (bytes.length < 29) throw new Error('Invalid encrypted file');
       const salt = bytes.slice(0, 16);
       const iv = bytes.slice(16, 28);
       const data = bytes.slice(28);
@@ -3788,14 +3979,13 @@
 
     async function autoDetectChatId(rawToken, inputId) {
       const cleanTok = String(rawToken || '').trim().replace(/^["']|["']$/g, '').replace(/^bot/i, '');
-      if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(cleanTok)) {
+      if (!isValidTgToken(cleanTok)) {
         showToast(state.lang === 'bn' ? 'সঠিক Bot Token দিন (যেমন: 123456:AAH...)' : 'Enter a valid Bot Token first', 'error');
         return;
       }
       showToast(state.lang === 'bn' ? 'Chat ID খোঁজা হচ্ছে...' : 'Detecting Chat ID...');
       try {
-        const res = await fetch(`https://api.telegram.org/bot${cleanTok}/getUpdates`);
-        const j = await res.json();
+        const j = await tgFetch(`https://api.telegram.org/bot${cleanTok}/getUpdates`, {}, 12000);
         if (!j.ok) { showToast(j.description || 'Invalid Bot Token', 'error'); return; }
         let found = null;
         for (let i = (j.result || []).length - 1; i >= 0; i--) {
@@ -3930,12 +4120,15 @@
         directBtn.textContent = '...';
         try {
           const cleanTok = String(state.telegram.botToken || '').trim().replace(/^bot/i, '');
+          if (!isValidTgToken(cleanTok) || !isValidTgChatId(dest)) {
+            showToast(state.lang === 'bn' ? 'Bot Token বা প্রাপকের Chat ID সঠিক নয়' : 'Invalid Bot Token or recipient Chat ID', 'error');
+            return;
+          }
           const fd = new FormData();
           fd.append('chat_id', dest);
           fd.append('document', new File([blob], f.name, { type: f.mime || blob.type || 'application/octet-stream' }));
           fd.append('caption', `Shared via Infinite · ${f.name}`);
-          const res = await fetch(`https://api.telegram.org/bot${cleanTok}/sendDocument`, { method: 'POST', body: fd });
-          const j = await res.json();
+          const j = await tgFetch(`https://api.telegram.org/bot${cleanTok}/sendDocument`, { method: 'POST', body: fd }, 30000);
           if (j.ok) {
             showToast(state.lang === 'bn' ? `${dest}-এ ফাইল পাঠানো হয়েছে ✓` : `Sent to ${dest} ✓`, 'success');
             closeModal();
@@ -4000,7 +4193,7 @@
       if (em) {
         if (!state.telegramBotsByEmail) state.telegramBotsByEmail = {};
         if (!Array.isArray(state.telegramBotsByEmail[em])) {
-          state.telegramBotsByEmail[em] = Array.isArray(state.telegramBots) ? [...state.telegramBots] : [];
+          state.telegramBotsByEmail[em] = [];
         }
         return state.telegramBotsByEmail[em];
       }
@@ -4338,22 +4531,7 @@
         const token = document.getElementById('modalTgToken').value.trim();
         const chat = document.getElementById('modalTgChat').value.trim();
         if (!token || !chat) return showToast(bn ? 'Bot Token ও Chat ID উভয়ই দিন' : 'Enter both Bot Token and Chat ID', 'error');
-        state.telegram.botToken = token;
-        state.telegram.chatId = chat;
-        try {
-          const r = await fetch(`https://api.telegram.org/bot${token}/getMe`);
-          const j = await r.json();
-          if (j.ok) {
-            onTelegramConnectedSuccess(j.result.username);
-            return;
-          } else {
-            state.telegram.connected = false;
-            showToast('Invalid Telegram Bot Token', 'error');
-          }
-        } catch (e) {
-          state.telegram.connected = false;
-          showToast(bn ? 'Telegram API-তে সংযোগ করা যায়নি' : 'Could not reach Telegram API', 'error');
-        }
+        await connectTelegramBot(token, chat);
         saveState(); render();
       };
     }
@@ -4400,7 +4578,8 @@
       starBtn.className = `p-2 rounded-xl hover:bg-white/10 ${f.starred ? 'text-amber-400' : 'text-white'}`;
       starBtn.innerHTML = `<i data-lucide="star" class="w-4 h-4 ${f.starred ? 'fill-current' : ''}"></i>`;
 
-      const src = getFilePreviewSrc(f);
+      const rawSrc = getFilePreviewSrc(f);
+      const src = isSafeMediaUrl(rawSrc) ? escapeHtml(rawSrc) : '';
       const wrap = document.getElementById('lbContent');
       if (f.type === 'image' && src) {
         wrap.innerHTML = `<img loading="lazy" decoding="async" src="${src}" alt="${escapeHtml(f.name)}" class="rounded-xl max-h-[82vh] max-w-full object-contain transition-transform duration-200 ${lbZoomed ? 'scale-150 cursor-zoom-out' : 'cursor-zoom-in'}">`;
@@ -4703,7 +4882,10 @@
       };
       const clearTg = document.getElementById('clearTgBtn');
       if (clearTg) clearTg.onclick = () => {
-        state.telegram = { botToken: '', chatId: '', connected: false }; try { sessionStorage.removeItem('pipbox_tg_tok'); } catch (e) {}
+        const em = (state.account?.email || '').trim().toLowerCase();
+        if (em && state.telegramByEmail?.[em]) delete state.telegramByEmail[em];
+        state.telegram = { botToken: '', chatId: '', connected: false, staySignedIn: true, phone: '', signedInViaPhone: false };
+        try { sessionStorage.removeItem('pipbox_tg_tok'); } catch (e) {}
         saveState(); render();
         showToast(state.lang === 'bn' ? 'টেলিগ্রাম ডিসকানেক্ট করা হয়েছে' : 'Disconnected Telegram');
       };
@@ -5228,8 +5410,11 @@
           if (file.name.endsWith('.json')) {
             try {
               const parsed = JSON.parse(await file.text());
-              if (Array.isArray(parsed.folders)) state.folders = parsed.folders;
-              if (Array.isArray(parsed.files)) state.files = parsed.files;
+              const sf = sanitizeImportedFolders(parsed?.folders);
+              const sfi = sanitizeImportedFiles(parsed?.files);
+              if (!sf && !sfi) throw new Error('No folders or files in backup');
+              if (sf) state.folders = sf;
+              if (sfi) state.files = sfi;
               saveState(); render();
               showToast(state.lang === 'bn' ? 'ব্যাকআপ ইমপোর্ট সফল হয়েছে!' : 'Backup imported!', 'success');
             } catch (err) {
@@ -5250,8 +5435,11 @@
             try {
               const dec = await decryptBytesAES256(buf, pw);
               const parsed = JSON.parse(new TextDecoder().decode(dec));
-              if (Array.isArray(parsed.folders)) state.folders = parsed.folders;
-              if (Array.isArray(parsed.files)) state.files = parsed.files;
+              const sf = sanitizeImportedFolders(parsed?.folders);
+              const sfi = sanitizeImportedFiles(parsed?.files);
+              if (!sf && !sfi) throw new Error('No folders or files in backup');
+              if (sf) state.folders = sf;
+              if (sfi) state.files = sfi;
               saveState(); closeModal(); render();
               showToast(state.lang === 'bn' ? 'এনক্রিপ্টেড ব্যাকআপ রিস্টোর সফল!' : 'Encrypted backup restored!', 'success');
             } catch (err) {
@@ -5320,40 +5508,47 @@
       const showErr = (m) => { if (errBox) { errBox.textContent = m; errBox.classList.remove('hidden'); } };
 
       if (errBox) errBox.classList.add('hidden');
+      if (Date.now() < loginLockedUntil) {
+        const waitSec = Math.ceil((loginLockedUntil - Date.now()) / 1000);
+        return showErr(state.lang === 'bn' ? `${waitSec} সেকেন্ড অপেক্ষা করুন` : `Too many attempts — wait ${waitSec}s`);
+      }
       if (!email || !email.includes('@')) return showErr(state.lang === 'bn' ? 'সঠিক ইমেইল বা Gmail আইডি দিন' : 'Please enter a valid email address');
       if (!/^\d{4}$/.test(pin)) return showErr(state.lang === 'bn' ? 'ঠিক ৪ সংখ্যার পিন দিন (যেমন: 1234)' : 'Enter exactly a 4-digit PIN');
 
       if (submitBtn) submitBtn.disabled = true;
       try {
         const hash = await sha256Hex('pipbox_auth_' + email + '_' + pin);
-        const hasExisting = !!(state.account && state.account.pinHash);
-        if (!state.telegram) state.telegram = {};
+        if (!state.accountsByEmail || typeof state.accountsByEmail !== 'object') state.accountsByEmail = {};
+        const savedAcc = state.accountsByEmail[email];
 
-        if (!hasExisting) {
-          // First-time account setup
+        if (!savedAcc || !savedAcc.pinHash) {
+          // New account signup: always clear demo data & migrate only real guest files
+          const hadAnyAccount = Object.keys(state.accountsByEmail).length > 0;
+          state.accountsByEmail[email] = { email, pinHash: hash, staySignedIn: stay };
+          switchToAccountWorkspace(email, { isNewAccount: true, migrateGuestReal: !hadAnyAccount });
           state.account = { email, pinHash: hash, staySignedIn: stay, isLoggedIn: true };
-          state.telegram.staySignedIn = stay;
           state.onboardingDone = true;
+          loginFailCount = 0;
+          loginLockedUntil = 0;
           saveState();
           showOverlay('authOverlay', false);
-          showToast(state.lang === 'bn' ? 'অ্যাকাউন্ট সেটআপ সম্পন্ন! স্বাগতম।' : 'Account ready! Welcome.', 'success');
+          showToast(state.lang === 'bn' ? 'অ্যাকাউন্ট তৈরি হয়েছে! আপনার ব্যক্তিগত স্পেস প্রস্তুত।' : 'Account ready! Demo items cleared.', 'success');
           render();
         } else {
-          if (email !== (state.account.email || '').toLowerCase()) {
-            return showErr(state.lang === 'bn' ? 'এই ইমেইলটি রেজিস্টার্ড ইমেইলের সাথে মিলছে না' : 'Email does not match the saved account');
-          }
-          if (hash !== state.account.pinHash) {
+          if (hash !== savedAcc.pinHash) {
+            loginFailCount += 1;
+            if (loginFailCount >= 3) {
+              loginLockedUntil = Date.now() + 5000;
+              loginFailCount = 0;
+              return showErr(state.lang === 'bn' ? '৩ বার ভুল পিন! ৫ সেকেন্ড অপেক্ষা করুন।' : '3 wrong PINs — wait 5 seconds.');
+            }
             return showErr(state.lang === 'bn' ? 'ভুল পিন! ভুলে গেলে "পিন ভুলে গেছেন?" চাপুন' : 'Wrong PIN! Tap "Forgot PIN?" to reset');
           }
-          state.account.staySignedIn = stay;
-          state.account.isLoggedIn = true;
-          state.telegram.staySignedIn = true;
-          const emKey = (state.account?.email || '').trim().toLowerCase();
-          if (emKey && state.telegramByEmail?.[emKey]) {
-            state.telegram.botToken = state.telegramByEmail[emKey].botToken || state.telegram.botToken || '';
-            state.telegram.chatId = state.telegramByEmail[emKey].chatId || state.telegram.chatId || '';
-            state.telegram.connected = !!state.telegramByEmail[emKey].connected;
-          }
+          loginFailCount = 0;
+          loginLockedUntil = 0;
+          savedAcc.staySignedIn = stay;
+          switchToAccountWorkspace(email, { isNewAccount: false, migrateGuestReal: false });
+          state.account = { email, pinHash: savedAcc.pinHash, staySignedIn: stay, isLoggedIn: true };
           state.onboardingDone = true;
           saveState();
           showOverlay('authOverlay', false);
@@ -5385,13 +5580,21 @@
       document.getElementById('confirmResetPinBtn').onclick = async () => {
         const em = (document.getElementById('resetEmailInput')?.value || '').trim().toLowerCase();
         const np = normalizeDigits((document.getElementById('resetNewPinInput')?.value || '').trim());
-        if (!em || (state.account?.email && em !== state.account.email.toLowerCase())) {
-          return showToast(state.lang === 'bn' ? 'রেজিস্টার্ড ইমেইলটি সঠিকভাবে লিখুন' : 'Email does not match', 'error');
+        if (!em || !em.includes('@')) {
+          return showToast(state.lang === 'bn' ? 'সঠিক ইমেইল আইডি লিখুন' : 'Enter a valid email address', 'error');
+        }
+        const registered = state.accountsByEmail?.[em] || (state.account?.email?.toLowerCase() === em ? state.account : null);
+        if (!registered) {
+          return showToast(state.lang === 'bn' ? 'এই ইমেইলে কোনো অ্যাকাউন্ট পাওয়া যায়নি' : 'No registered account for this email', 'error');
         }
         if (!/^\d{4}$/.test(np)) return showToast(state.lang === 'bn' ? 'ঠিক ৪ সংখ্যার পিন দিন' : 'Enter 4 digits', 'error');
-        state.account.email = em;
-        state.account.pinHash = await sha256Hex('pipbox_auth_' + em + '_' + np);
-        state.account.isLoggedIn = true;
+        const newHash = await sha256Hex('pipbox_auth_' + em + '_' + np);
+        if (!state.accountsByEmail) state.accountsByEmail = {};
+        state.accountsByEmail[em] = { email: em, pinHash: newHash, staySignedIn: true };
+        switchToAccountWorkspace(em, { isNewAccount: false, migrateGuestReal: false });
+        state.account = { email: em, pinHash: newHash, staySignedIn: true, isLoggedIn: true };
+        loginFailCount = 0;
+        loginLockedUntil = 0;
         saveState();
         closeModal();
         showToast(state.lang === 'bn' ? 'নতুন পিন সেভ হয়েছে ও লগইন সম্পন্ন!' : 'PIN reset & signed in!', 'success');
@@ -5470,10 +5673,9 @@
         render();
       });
 
-      // Startup decision: never trap returning users on starter/login page
-      const hasAnyData = (state.folders && state.folders.length > 0) || (state.files && state.files.length > 0) || !!(state.telegram && state.telegram.botToken);
-      if (state.account?.email && state.account?.staySignedIn !== false) {
-        state.account.isLoggedIn = true;
+      // Startup decision: keep signed-out users signed out; clear sample data for signed-in accounts
+      if (state.account?.isLoggedIn) {
+        clearSampleData();
         state.onboardingDone = true;
       }
       // Always open straight to Home without hanging on any front-page overlay
@@ -5512,6 +5714,10 @@
 
       const inAcctBtn = document.getElementById('inlineAcctSubmitBtn');
       if (inAcctBtn) inAcctBtn.onclick = async () => {
+        if (Date.now() < loginLockedUntil) {
+          const waitSec = Math.ceil((loginLockedUntil - Date.now()) / 1000);
+          return showToast(state.lang === 'bn' ? `${waitSec} সেকেন্ড অপেক্ষা করুন` : `Too many attempts — wait ${waitSec}s`, 'error');
+        }
         const email = (document.getElementById('inlineAcctEmail')?.value || '').trim().toLowerCase();
         const pinRaw = (document.getElementById('inlineAcctPin')?.value || '').trim();
         const pin = typeof normalizeDigits === 'function' ? normalizeDigits(pinRaw) : pinRaw;
@@ -5519,20 +5725,27 @@
         if (!/^\d{4}$/.test(pin)) return showToast(state.lang === 'bn' ? 'ঠিক ৪ সংখ্যার পিন দিন' : 'Enter a 4-digit PIN', 'error');
         try {
           const hash = await sha256Hex('pipbox_auth_' + email + '_' + pin);
-          const sameEmail = !state.account?.email || state.account.email.toLowerCase() === email;
-          if (sameEmail && state.account?.pinHash && state.account.pinHash !== hash) {
-            return showToast(state.lang === 'bn' ? 'ভুল পিন! সঠিক ৪ সংখ্যার পিন দিন।' : 'Wrong PIN!', 'error');
-          }
-          state.account = { email, pinHash: hash, staySignedIn: true, isLoggedIn: true };
-          if (!state.telegram) state.telegram = {};
-          state.telegram.staySignedIn = true;
-          if (state.telegramByEmail?.[email]) {
-            state.telegram.botToken = state.telegramByEmail[email].botToken || state.telegram.botToken || '';
-            state.telegram.chatId = state.telegramByEmail[email].chatId || state.telegram.chatId || '';
-            state.telegram.connected = !!state.telegramByEmail[email].connected;
-          }
-          if (Array.isArray(state.telegramBotsByEmail?.[email])) {
-            state.telegramBots = [...state.telegramBotsByEmail[email]];
+          if (!state.accountsByEmail || typeof state.accountsByEmail !== 'object') state.accountsByEmail = {};
+          const savedAcc = state.accountsByEmail[email];
+          if (savedAcc && savedAcc.pinHash) {
+            if (savedAcc.pinHash !== hash) {
+              loginFailCount += 1;
+              if (loginFailCount >= 3) {
+                loginLockedUntil = Date.now() + 5000;
+                loginFailCount = 0;
+                return showToast(state.lang === 'bn' ? '৩ বার ভুল পিন! ৫ সেকেন্ড অপেক্ষা করুন।' : '3 wrong PINs — wait 5 seconds.', 'error');
+              }
+              return showToast(state.lang === 'bn' ? 'ভুল পিন! সঠিক ৪ সংখ্যার পিন দিন।' : 'Wrong PIN!', 'error');
+            }
+            loginFailCount = 0;
+            loginLockedUntil = 0;
+            switchToAccountWorkspace(email, { isNewAccount: false, migrateGuestReal: false });
+            state.account = { email, pinHash: savedAcc.pinHash, staySignedIn: true, isLoggedIn: true };
+          } else {
+            const hadAnyAccount = Object.keys(state.accountsByEmail).length > 0;
+            state.accountsByEmail[email] = { email, pinHash: hash, staySignedIn: true };
+            switchToAccountWorkspace(email, { isNewAccount: true, migrateGuestReal: !hadAnyAccount });
+            state.account = { email, pinHash: hash, staySignedIn: true, isLoggedIn: true };
           }
           state.onboardingDone = true;
           saveState();
@@ -5546,7 +5759,7 @@
       const openLoginBtn = document.getElementById('settingsOpenLoginBtn');
       if (openLoginBtn) openLoginBtn.onclick = () => {
         if (state.account?.isLoggedIn) {
-          state.account.isLoggedIn = false;
+          signOutActiveAccount();
           saveState();
           render();
           showToast(state.lang === 'bn' ? 'সাইন আউট করা হয়েছে' : 'Signed out', 'info');
@@ -5590,11 +5803,13 @@
 
 
       const addBotBtn = document.getElementById('addMultiBotBtn');
-      if (addBotBtn) addBotBtn.onclick = () => {
+      if (addBotBtn) addBotBtn.onclick = async () => {
         const label = (document.getElementById('newBotLabelInp')?.value || '').trim();
         const tok = (document.getElementById('newBotTokenInp')?.value || '').trim();
         const chat = (document.getElementById('newBotChatInp')?.value || '').trim();
         if (!tok || !chat) return showToast(state.lang === 'bn' ? 'বট টোকেন ও Chat ID দুটোই দিন' : 'Enter both Bot Token & Chat ID', 'error');
+        if (!isValidTgToken(tok)) return showToast(state.lang === 'bn' ? 'Bot Token ফরম্যাট সঠিক নয়' : 'Invalid Bot Token format', 'error');
+        if (!isValidTgChatId(chat)) return showToast(state.lang === 'bn' ? 'Chat ID ফরম্যাট সঠিক নয়' : 'Invalid Chat ID format', 'error');
         const list = [...getAccountBots()];
         list.push({
           id: 'bot_' + Date.now() + '_' + Math.floor(Math.random() * 999),
@@ -5604,25 +5819,25 @@
         });
         setAccountBots(list);
         if (!state.telegram.botToken) {
-          state.telegram.botToken = tok;
-          state.telegram.chatId = chat;
-          state.telegram.connected = true;
+          await connectTelegramBot(tok, chat);
+        } else {
+          showToast(state.lang === 'bn' ? 'নতুন বট ও চ্যানেল সেভ হয়েছে ✓' : 'Bot & channel saved', 'success');
         }
         saveState();
         render();
-        showToast(state.lang === 'bn' ? 'নতুন বট ও চ্যানেল যোগ হয়েছে ✓' : 'Bot & channel added', 'success');
       };
 
       document.querySelectorAll('[data-use-bot]').forEach(btn => {
-        btn.onclick = () => {
+        btn.onclick = async () => {
           const b = getAccountBots().find(x => x.id === btn.dataset.useBot);
           if (!b) return;
-          state.telegram.botToken = b.botToken;
-          state.telegram.chatId = b.chatId;
-          state.telegram.connected = true;
+          if (!isValidTgToken(b.botToken) || !isValidTgChatId(b.chatId)) {
+            return showToast(state.lang === 'bn' ? 'সংরক্ষিত বট টোকেন বা Chat ID সঠিক নয়' : 'Saved Bot Token or Chat ID is invalid', 'error');
+          }
+          const ok = await connectTelegramBot(b.botToken, b.chatId);
           saveState();
           render();
-          showToast(state.lang === 'bn' ? `"${b.label}" সক্রিয় করা হয়েছে ✓` : `"${b.label}" activated`, 'success');
+          if (ok) showToast(state.lang === 'bn' ? `"${b.label}" সক্রিয় করা হয়েছে ✓` : `"${b.label}" activated`, 'success');
         };
       });
 
